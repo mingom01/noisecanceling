@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI 노이즈 캔슬링 시뮬레이터 · Hybrid V3.1</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="css/style.css" />
+  <!-- ONNX Runtime Web (브라우저에서 TCN·Gating 모델 실행) -->
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>AI 노이즈 캔슬링 시뮬레이터</h1>
+      <p class="sub">Hybrid V3.1 (FFT · TCN V2 · Improved FM · Gating) — 합성 소음 오프라인 재현</p>
+      <nav class="nav">
+        <a href="index.html" class="active">1단계 · 시뮬레이터</a>
+        <a href="measure.html">2단계 · 지연·피드백 측정</a>
+      </nav>
+    </div>
+    <span id="engineStatus" class="badge wait">모델 불러오는 중…</span>
+  </header>
+
+  <main>
+    <!-- 1. 소음 선택 / 실행 -->
+    <section class="card controls">
+      <label>소음 종류
+        <select id="waveType"></select>
+      </label>
+      <label>시드
+        <input id="seed" type="number" value="1" min="0" step="1" />
+      </label>
+      <button id="randomBtn" class="ghost">새 소음</button>
+      <button id="runBtn" class="primary" disabled>상쇄 실행</button>
+      <div class="progress"><div id="progressBar"></div></div>
+      <p id="waveInfo" class="muted"></p>
+    </section>
+
+    <!-- 2. 핵심 지표 -->
+    <section class="kpis">
+      <div class="kpi"><span class="label">소음 감소량 (V3.1)</span><span id="kpiDb" class="value">–</span></div>
+      <div class="kpi"><span class="label">남은 소음 에너지</span><span id="kpiRemain" class="value">–</span></div>
+      <div class="kpi"><span class="label">소음 증가 구간</span><span id="kpiWorse" class="value">–</span></div>
+      <div class="kpi"><span class="label">출력 차단 구간</span><span id="kpiBlocked" class="value">–</span></div>
+      <div class="kpi"><span class="label">블록당 처리 시간</span><span id="kpiMs" class="value">–</span></div>
+    </section>
+
+    <!-- 3. 파형 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>파형 비교</h2>
+        <div class="legend">
+          <span><i style="background:var(--c-obs)"></i>관측 소음 O</span>
+          <span><i style="background:var(--c-anti)"></i>상쇄파 −ŷ</span>
+          <span><i style="background:var(--c-res)"></i>상쇄 후 잔류 O−ŷ</span>
+        </div>
+      </div>
+      <canvas id="waveCanvas" class="chart tall"></canvas>
+      <div class="slider-row">
+        <span class="muted">시간 위치</span>
+        <input id="blockSlider" type="range" min="0" max="0" value="0" disabled />
+        <span id="blockLabel" class="mono">–</span>
+      </div>
+    </section>
+
+    <div class="grid2">
+      <!-- 4. 선택한 블록의 Gating 가중치 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>선택한 8ms 블록의 AI 판단</h2>
+          <span id="blockBadge" class="badge">–</span>
+        </div>
+        <div id="weights" class="weights"></div>
+        <p class="muted small">Zero Output 가중치가 0.5 이상이면 Hard Gating으로 출력을 끕니다(예측을 믿을 수 없을 때 소음을 키우지 않기 위함).</p>
+      </section>
+
+      <!-- 5. 소리 듣기 -->
+      <section class="card">
+        <div class="card-head"><h2>소리 듣기 (2초)</h2></div>
+        <div class="audio-row">
+          <button data-play="observed">▶ 원래 소음</button>
+          <button data-play="anti">▶ 상쇄파만</button>
+          <button data-play="residual">▶ 상쇄 후</button>
+          <button id="stopBtn" class="ghost">■ 정지</button>
+        </div>
+        <div class="slider-row">
+          <span class="muted">볼륨</span>
+          <input id="volume" type="range" min="0" max="100" value="25" />
+          <span id="volumeLabel" class="mono">25%</span>
+        </div>
+        <p class="muted small">처음 0.148초는 예측에 필요한 과거 소리를 모으는 구간이라 상쇄파가 없습니다. 작은 볼륨으로 시작하세요.</p>
+      </section>
+    </div>
+
+    <!-- 6. 시간에 따른 감소량 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>8ms 블록별 소음 감소량 (Hybrid V3.1)</h2>
+        <span class="muted small">막대를 누르면 그 블록을 봅니다 · 회색 = 출력 차단</span>
+      </div>
+      <canvas id="timelineCanvas" class="chart"></canvas>
+    </section>
+
+    <!-- 7. 방법별 비교 -->
+    <section class="card">
+      <div class="card-head"><h2>방법별 비교 (같은 소음)</h2></div>
+      <table class="methods">
+        <thead>
+          <tr><th>방법</th><th>소음 감소 (dB)</th><th>소음 증가 구간</th><th>0.1dB 초과 증가</th><th>예측 MSE</th></tr>
+        </thead>
+        <tbody id="methodRows"></tbody>
+      </table>
+    </section>
+
+    <footer class="muted small">
+      이 화면의 dB는 스피커·공간의 음향 전달을 이상적(P = S = 1)으로 가정한 시뮬레이션 값이며 실제 소음계 측정값이 아닙니다.
+      모델은 입력 128ms를 보고 20ms 뒤의 8ms를 예측하도록 학습되었습니다(8kHz).
+    </footer>
+  </main>
+
+  <script type="module" src="js/ui.js"></script>
+</body>
+</html>
