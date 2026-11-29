@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>소음 발생기 — AI 노이즈 캔슬링</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>소음 발생기</h1>
+      <p class="sub">실험용 소음을 내는 페이지입니다. 상쇄하는 폰이 아닌 <b>다른 기기</b>(노트북·태블릿)에서 여세요</p>
+      <nav class="nav">
+        <a href="index.html">1단계 · 시뮬레이터</a>
+        <a href="measure.html">2단계 · 지연·피드백 측정</a>
+        <a href="anc.html">3단계 · 실시간 상쇄</a>
+        <a href="noise.html" class="active">소음 발생기</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="card controls">
+      <label>소음 종류
+        <select id="kind">
+          <option value="sine">Sine (단일 진동수)</option>
+          <option value="complex">Complex (3개 진동수 합)</option>
+          <option value="am">AM (크기가 천천히 변함)</option>
+          <option value="fm">FM (진동수가 천천히 변함)</option>
+        </select>
+      </label>
+      <label>기본 진동수
+        <select id="freq">
+          <option>300</option><option>400</option><option selected>500</option>
+          <option>600</option><option>700</option><option>800</option><option>1000</option>
+        </select>
+      </label>
+      <button id="playBtn" class="primary big-btn">소음 켜기</button>
+      <div class="slider-row" style="width:100%">
+        <span class="muted" style="min-width:60px">볼륨</span>
+        <input id="vol" type="range" min="0" max="100" value="20" />
+        <span id="volLabel" class="mono">20%</span>
+      </div>
+      <p id="info" class="muted small" style="width:100%;margin:0"></p>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>안내</h2></div>
+      <ul class="steps">
+        <li>FFT 예측기(3단계 A)는 <b>일정하게 반복되는 소리</b>를 잘 예측합니다. Sine → Complex → AM 순서로 실험하세요.</li>
+        <li>FM은 진동수가 계속 바뀌어서 85ms 앞을 예측하기 어렵습니다. 상쇄가 잘 안 되는 것이 정상이며, 비교 실험용입니다.</li>
+        <li>폰 스피커는 낮은 소리를 약하게 내므로 500Hz 이상에서 결과가 더 좋습니다.</li>
+        <li>볼륨은 작게 시작하세요. 상쇄하는 폰의 마이크에 −40~−25 dBFS 정도로 들어오면 충분합니다.</li>
+      </ul>
+    </section>
+  </main>
+
+  <script type="module" src="js/noise/ui.js"></script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>3단계 · 실시간 상쇄 — AI 노이즈 캔슬링</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>실시간 상쇄</h1>
+      <p class="sub">마이크로 소음을 듣고, 지연만큼 앞을 예측해 반대 위상의 소리를 스피커로 냅니다 (FFT 예측기)</p>
+      <nav class="nav">
+        <a href="index.html">1단계 · 시뮬레이터</a>
+        <a href="measure.html">2단계 · 지연·피드백 측정</a>
+        <a href="anc.html" class="active">3단계 · 실시간 상쇄</a>
+        <a href="noise.html">소음 발생기</a>
+      </nav>
+    </div>
+    <span id="platform" class="badge">–</span>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="card-head"><h2>실험 준비</h2></div>
+      <ol class="steps">
+        <li>다른 기기(노트북 등)에서 <a href="noise.html">소음 발생기</a>를 열어 둡니다. <b>아직 소리는 끈 상태</b>로 둡니다.</li>
+        <li>폰을 책상에 고정하고, 소음원 스피커를 폰에서 30~50cm 떨어진 곳에 둡니다. 실험 중에는 둘 다 움직이지 않습니다.</li>
+        <li>이어폰·블루투스를 끊고, 폰 볼륨을 중간 이상으로 둡니다 (아이폰은 무음 스위치 해제).</li>
+        <li>① 보정을 누르고, 끝나면 소음 발생기에서 <b>500~1000Hz Sine</b>을 작은 소리로 켭니다.</li>
+        <li>② 상쇄 켜기로 소리가 줄어드는지 확인하고, ③ 자동 실험으로 감소량을 측정합니다.</li>
+      </ol>
+      <p class="muted small">상쇄는 폰 마이크 위치에서 일어납니다. 귀를 폰 마이크 가까이 대면 차이를 들을 수 있지만, 큰 소리로 실험하지 마세요.</p>
+    </section>
+
+    <!-- ① 보정 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>① 보정 — 이 폰의 지연·스피커 특성 측정</h2>
+        <button id="calibBtn" class="primary">보정 시작 (소음 끈 상태로)</button>
+      </div>
+      <div class="progress"><div id="calibBar"></div></div>
+      <p id="calibStatus" class="muted small" style="margin:8px 0 0">아직 보정하지 않았습니다.</p>
+    </section>
+
+    <!-- ② 실시간 상쇄 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>② 실시간 상쇄</h2>
+        <button id="ancBtn" class="primary big-btn" disabled>상쇄 켜기</button>
+      </div>
+      <section class="kpis four" style="margin-bottom:12px">
+        <div class="kpi"><span class="label">마이크 소리 크기</span><span id="kMic" class="value">–</span></div>
+        <div class="kpi"><span class="label">상쇄 효과 (추정)</span><span id="kEffect" class="value">–</span></div>
+        <div class="kpi"><span class="label">반대파 출력</span><span id="kOut" class="value">–</span></div>
+        <div class="kpi"><span class="label">상태</span><span id="kState" class="value" style="font-size:16px">–</span></div>
+      </section>
+      <canvas id="levelCanvas" class="chart"></canvas>
+      <div class="legend" style="margin-top:6px">
+        <span><i style="background:var(--c-res)"></i>마이크 (상쇄 후)</span>
+        <span><i style="background:var(--c-obs)"></i>복원한 원래 소음</span>
+      </div>
+      <p id="detail" class="muted small mono" style="text-align:left;margin:8px 0 0"></p>
+
+      <div class="slider-row">
+        <span class="muted" style="min-width:92px">시간 오차</span>
+        <input id="dtSlider" type="range" min="-1" max="2" step="0.05" value="0" />
+        <span id="dtLabel" class="mono">0.00 ms</span>
+      </div>
+      <div class="slider-row">
+        <span class="muted" style="min-width:92px">출력 세기</span>
+        <input id="gainSlider" type="range" min="-6" max="6" step="0.5" value="0" />
+        <span id="gainLabel" class="mono">0.0 dB</span>
+      </div>
+      <p class="muted small">시간 오차를 일부러 넣으면 반대파가 그만큼 늦게 도착합니다. 위상이 어긋날수록 상쇄가 약해지는 것을 직접 확인할 수 있습니다.</p>
+    </section>
+
+    <!-- ③ 실험 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>③ 자동 실험</h2>
+        <div class="audio-row">
+          <button id="basicBtn" disabled>ON/OFF 3회 (약 20초)</button>
+          <button id="phaseBtn" disabled>시간 오차 실험 (약 30초)</button>
+        </div>
+      </div>
+      <p id="expStatus" class="muted small" style="margin:0 0 8px">상쇄를 끄고 켜기를 번갈아 하며 마이크 소리 크기를 비교합니다. 실험 중에는 조용히 해 주세요.</p>
+      <table class="methods">
+        <thead><tr><th>조건</th><th>OFF (dBFS)</th><th>ON (dBFS)</th><th>감소량 (dB)</th><th>이론 최대 (dB)</th></tr></thead>
+        <tbody id="expRows"></tbody>
+      </table>
+      <p class="muted small">이론 최대 = 진폭이 같고 시간 오차만 있을 때의 감소량 −20·log₁₀(2|sin(πf·Δt)|). 시간 오차 0에서는 다른 오차(예측·진폭·반사음)로 제한됩니다.</p>
+      <div class="audio-row" style="margin-top:10px">
+        <button id="copyBtn" disabled>결과 요약 복사</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/realtime/ui.js"></script>
+</body>
+</html>

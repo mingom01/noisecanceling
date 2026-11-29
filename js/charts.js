@@ -118,14 +118,19 @@ export function drawXY(canvas, xs, ys, opts = {}) {
     ctx.setLineDash([]);
   }
 
-  ctx.strokeStyle = opts.color || css("--accent");
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  xs.forEach((x, i) => {
-    const v = Math.max(ymin, Math.min(ymax, ys[i]));
-    if (i === 0) ctx.moveTo(X(x), Y(v)); else ctx.lineTo(X(x), Y(v));
-  });
-  ctx.stroke();
+  // 추가 선 (opts.extra: [{ ys, color }]) 먼저, 주 선을 위에
+  for (const s of [...(opts.extra || []), { ys, color: opts.color || css("--accent") }]) {
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    let started = false;
+    xs.forEach((x, i) => {
+      if (!Number.isFinite(s.ys[i])) { started = false; return; }
+      const v = Math.max(ymin, Math.min(ymax, s.ys[i]));
+      if (!started) { ctx.moveTo(X(x), Y(v)); started = true; } else ctx.lineTo(X(x), Y(v));
+    });
+    ctx.stroke();
+  }
 }
 
 /**

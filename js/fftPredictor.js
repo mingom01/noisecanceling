@@ -21,9 +21,13 @@ function makeMatrix(freqs, t) {
   return cols;
 }
 
-/** x: Float64Array(1024) → { pred: Float64Array(64), fitError } */
-export function predictFFT(x, cfg) {
-  const { fs, tx, ty, outputLength } = cfg;
+/**
+ * 사인파 모델 적합: x(t) ≈ Σ [a_i·sin(2πf_i t) + b_i·cos(2πf_i t)]
+ *  t 는 입력 마지막 샘플 다음 순간을 0 으로 하는 시간(초) — Python tx 와 같은 기준
+ * @returns { freqs: number[], coef: Float64Array([a0,b0,a1,b1,…]), fitError } (성분 없으면 freqs 빈 배열)
+ */
+export function fitSineModel(x, cfg) {
+  const { fs, tx } = cfg;
   const spectrum = rfftAbs(applyHann(x), N_FFT);
   const freqs = rfftfreq(N_FFT, 1 / fs);
 
@@ -35,7 +39,7 @@ export function predictFFT(x, cfg) {
       peaks.push(k);
     }
   }
-  if (peaks.length === 0) return { pred: new Float64Array(outputLength), fitError: 1.0 };
+  if (peaks.length === 0) return { freqs: [], coef: new Float64Array(0), fitError: 1.0 };
 
   // 크기 내림차순 (numpy argsort(...)[::-1] 과 같게 동점은 큰 인덱스 먼저)
   peaks.sort((a, b) => spectrum[b] - spectrum[a] || b - a);
@@ -57,13 +61,11 @@ export function predictFFT(x, cfg) {
     selected.push(f);
     if (selected.length >= 10) break;
   }
-  if (selected.length === 0) return { pred: new Float64Array(outputLength), fitError: 1.0 };
+  if (selected.length === 0) return { freqs: [], coef: new Float64Array(0), fitError: 1.0 };
 
   const P = makeMatrix(selected, tx);
-  const Q = makeMatrix(selected, ty);
   const coef = lstsq(P, x, null);
   const past = matVec(P, coef);
-  const future = matVec(Q, coef);
 
   let err = 0, energy = 0;
   for (let i = 0; i < x.length; i++) {
@@ -72,5 +74,12 @@ export function predictFFT(x, cfg) {
   }
   const fitError = err / x.length / (energy / x.length + EPS);
 
-  return { pred: future, fitError };
+  return { freqs: selected, coef, fitError };
+}
+
+/** x: Float64Array(1024) → { pred: Float64Array(64), fitError }  (Hybrid 의 FFT 전문가) */
+export function predictFFT(x, cfg) {
+  const { freqs, coef, fitError } = fitSineModel(x, cfg);
+  if (freqs.length === 0) return { pred: new Float64Array(cfg.outputLength), fitError };
+  return { pred: matVec(makeMatrix(freqs, cfg.ty), coef), fitError };
 }
