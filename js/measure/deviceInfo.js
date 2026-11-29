@@ -25,6 +25,7 @@ export function collectInfo(ctx, stream) {
     audioSession: navigator.audioSession?.type ?? null,
     micLabel: track?.label ?? null,
     trackSettings: s,
+    audioSetupOrder: "session→mic→context (v2)",
   };
 
   const rows = [

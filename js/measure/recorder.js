@@ -11,17 +11,43 @@ export const MIC_CONSTRAINTS = {
 };
 
 /**
- * 마이크 권한 요청
  * 아이폰 Safari: 녹음과 재생을 동시에 하는 세션으로 지정 (지원하는 iOS 버전에서만)
+ * 오디오가 켜진 뒤에 바꾸면 iOS가 경로·버퍼를 다시 잡아 지연이 달라질 수 있으므로
+ * 페이지를 열자마자, 마이크·AudioContext 보다 먼저 호출한다.
  */
+export function setPlayAndRecordSession() {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = "play-and-record";
+  } catch { /* 지원하지 않는 버전 */ }
+  return navigator.audioSession?.type ?? null;
+}
+
+/** 마이크 권한 요청 */
 export async function openMic() {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error("이 브라우저는 마이크를 지원하지 않거나 https 주소가 아닙니다.");
   }
-  try {
-    if (navigator.audioSession) navigator.audioSession.type = "play-and-record";
-  } catch { /* 지원하지 않는 버전 */ }
   return navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
+}
+
+/**
+ * 오디오 준비 순서 (항상 같은 상태로 시작하도록 고정)
+ *  ① 녹음+재생 세션 지정(페이지 로드 시) → ② 마이크 켜기 → ③ AudioContext 생성
+ * 마이크가 켜진 상태에서는 iOS가 재생을 허용하므로 ③을 나중에 해도 소리가 난다.
+ */
+export async function prepareAudio(existing) {
+  if (existing) {
+    await existing.ctx.resume();
+    return existing;
+  }
+  setPlayAndRecordSession();
+  const stream = await openMic();
+  const ctx = new AudioContext({ latencyHint: "interactive" });
+  await ctx.resume();
+  if (ctx.state !== "running") {
+    throw new Error("오디오를 시작하지 못했습니다. 버튼을 한 번 더 눌러 주세요.");
+  }
+  return { ctx, stream };
 }
 
 const loaded = new WeakSet();

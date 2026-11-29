@@ -4,13 +4,15 @@ import { drawXY } from "../charts.js";
 import { analyze } from "./analysis.js";
 import { benchmark } from "./benchmark.js";
 import { collectInfo, detectPlatform } from "./deviceInfo.js";
-import { openMic, playAndRecord } from "./recorder.js";
+import { playAndRecord, prepareAudio, setPlayAndRecordSession } from "./recorder.js";
 import { makeStimulus, STIMULUS } from "./stimulus.js";
 import { judge } from "./verdict.js";
 
 const $ = (id) => document.getElementById(id);
 const state = { ctx: null, stream: null, result: null, info: null, compute: null };
 
+// 페이지를 열자마자 iOS 오디오 세션을 녹음+재생으로 지정 (AudioContext 보다 먼저)
+setPlayAndRecordSession();
 $("platform").textContent = detectPlatform();
 
 function status(text, progress) {
@@ -26,14 +28,11 @@ async function measure() {
   $("startBtn").disabled = true;
   $("againBtn").disabled = true;
   try {
-    // 버튼을 누른 순간에 오디오를 만들어야 아이폰에서 소리가 남
-    if (!state.ctx) state.ctx = new AudioContext({ latencyHint: "interactive" });
-    await state.ctx.resume();
-
-    if (!state.stream) {
-      status("마이크 권한을 요청하는 중…", 0);
-      state.stream = await openMic();
-    }
+    // 순서 고정: 세션 지정(페이지 로드 시) → 마이크 → AudioContext  (recorder.js 참고)
+    if (!state.ctx) status("마이크 권한을 요청하는 중…", 0);
+    const audio = await prepareAudio(state.ctx ? { ctx: state.ctx, stream: state.stream } : null);
+    state.ctx = audio.ctx;
+    state.stream = audio.stream;
 
     const fs = state.ctx.sampleRate;
     const stim = makeStimulus(fs);
@@ -160,6 +159,7 @@ function summaryText() {
   const lines = [
     "[노이즈캔슬링 2단계 측정 결과]",
     `기기: ${state.info.raw.platform} / ${navigator.userAgent}`,
+    `측정 방식: ${state.info.raw.audioSetupOrder}`,
     `샘플레이트: ${state.ctx.sampleRate}Hz, baseLatency: ${fmt(state.info.raw.baseLatency)}, outputLatency: ${fmt(state.info.raw.outputLatency)}`,
     `에코제거/잡음억제/자동음량: ${["echoCancellation", "noiseSuppression", "autoGainControl"].map((k) => state.info.raw.trackSettings[k]).join("/")}`,
     `왕복 지연: ${r.trials.map((t) => t.ms.toFixed(2)).join(", ")} ms`,
