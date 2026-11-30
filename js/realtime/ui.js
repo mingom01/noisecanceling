@@ -6,7 +6,7 @@ import { detectPlatform } from "../measure/deviceInfo.js";
 import { playAndRecord, prepareAudio, setPlayAndRecordSession } from "../measure/recorder.js";
 import { makeStimulus } from "../measure/stimulus.js";
 import { AncController } from "./controller.js";
-import { BASIC, COMPARE, PHASE, runExperiment, theoryDb } from "./experiment.js";
+import { BASIC, COMPARE, GAIN, PHASE, runExperiment, theoryDb, theoryGainDb } from "./experiment.js";
 
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -20,6 +20,7 @@ const state = {
   history: [], offBaseline: [], loudStreak: 0, lastRows: null, lastKind: null,
 };
 const HISTORY = 700; // 약 15초 (21ms × 700)
+const MIN_QUALITY = 80; // 보정 품질이 이보다 낮으면 경로 측정을 믿을 수 없음 (정상 120~150)
 
 // ---------------------------------------------------------------
 // ① 보정
@@ -39,6 +40,14 @@ async function calibrate() {
       (p) => { $("calibBar").style.width = `${Math.round(p * 100)}%`; });
     const r = analyze(rec, stim, ctx.sampleRate);
     if (!r.reliable) throw new Error("측정 소리를 찾지 못했습니다. 볼륨·무음 스위치를 확인하고 소음원을 끈 상태에서 다시 보정하세요.");
+    const quality = Math.min(...r.trials.map((t) => t.quality));
+    if (quality < MIN_QUALITY) {
+      for (const id of ["ancBtn", "basicBtn", "phaseBtn", "compareBtn", "gainBtn", "modeSel"]) $(id).disabled = true;
+      state.ctrl?.stop();
+      state.ctrl = null;
+      throw new Error(`보정 품질이 ${quality.toFixed(0)} 로 낮습니다 (기준 ${MIN_QUALITY} 이상, 보통 120~150). `
+        + "소음원을 끄고 주변을 조용히 한 뒤 다시 보정하세요.");
+    }
 
     state.calib = {
       R: Math.round((r.delay.mean / 1000) * ctx.sampleRate),
@@ -66,7 +75,7 @@ async function calibrate() {
 
     $("calibStatus").innerHTML = `보정 완료 — 왕복 지연 <b>${r.delay.mean.toFixed(2)}ms</b>`
       + ` (흔들림 ±${r.delay.std.toFixed(2)}ms, 품질 ${state.calib.quality.toFixed(0)}). 이제 소음원을 켜세요.`;
-    for (const id of ["ancBtn", "basicBtn", "phaseBtn"]) $(id).disabled = false;
+    for (const id of ["ancBtn", "basicBtn", "phaseBtn", "gainBtn"]) $(id).disabled = false;
   } catch (err) {
     console.error(err);
     $("calibStatus").textContent = `오류: ${err.message || err}`;
@@ -87,6 +96,7 @@ function setAnc(on) {
 }
 
 function safetyStop(reason) {
+  state.tripped = true;
   setAnc(false);
   $("kState").textContent = "안전 정지";
   $("detail").textContent = `안전 정지: ${reason}. 볼륨을 낮추거나 다시 보정한 뒤 켜세요.`;
@@ -124,6 +134,9 @@ function onUpdate(lv, st) {
   // 화면 (약 10번에 1번만 다시 그림)
   state.tick = (state.tick || 0) + 1;
   if (state.tick % 5 !== 0) return;
+  $("kMicLabel").textContent = lv.band
+    ? `마이크 (${lv.bandFreqs.map((f) => f.toFixed(0)).join("·")}Hz 성분)`
+    : "마이크 소리 크기 (전체)";
   $("kMic").textContent = `${lv.micDb.toFixed(1)} dBFS`;
   const eff = lv.noiseDb - lv.micDb;
   $("kEffect").textContent = lv.on ? `${eff.toFixed(1)} dB` : "꺼짐";
@@ -164,23 +177,29 @@ function applyTrim() {
 async function experiment(kind) {
   if (!state.ctrl || state.running) return;
   state.running = true;
-  const CONTROLS = ["ancBtn", "basicBtn", "phaseBtn", "compareBtn", "calibBtn", "dtSlider", "gainSlider", "modeSel"];
+  const CONTROLS = ["ancBtn", "basicBtn", "phaseBtn", "compareBtn", "gainBtn", "calibBtn", "dtSlider", "gainSlider", "modeSel"];
   const enabledBefore = Object.fromEntries(CONTROLS.map((id) => [id, !$(id).disabled]));
   const modeBefore = state.ctrl.mode;
   for (const id of CONTROLS) $(id).disabled = true;
   try {
-    const preset = kind === "phase" ? PHASE : kind === "compare" ? COMPARE : BASIC;
+    const preset = { phase: PHASE, compare: COMPARE, gain: GAIN, basic: BASIC }[kind];
+    state.tripped = false;
     const rows = await runExperiment(state.ctrl, preset, {},
-      (text, p) => { $("expStatus").textContent = `${text} (${Math.round(p * 100)}%)`; });
+      (text, p) => { $("expStatus").textContent = `${text} (${Math.round(p * 100)}%)`; },
+      () => state.tripped);
     state.lastRows = rows;
     state.lastKind = kind;
     renderRows(rows, kind);
+    const ok = rows.filter((r) => !r.stopped);
     const avg = (rs) => rs.reduce((a, r) => a + r.reductionDb, 0) / Math.max(1, rs.length);
-    $("expStatus").textContent = kind === "basic"
-      ? `완료 — 평균 감소량 ${avg(rows).toFixed(1)} dB (${rows[0].mode === "B" ? "B · AI" : "A · FFT"})`
-      : kind === "compare"
-        ? `완료 — 평균 감소량 A(FFT) ${avg(rows.filter((r) => r.mode === "A")).toFixed(1)} dB / B(AI) ${avg(rows.filter((r) => r.mode === "B")).toFixed(1)} dB`
-        : "완료 — 시간 오차가 커질수록 감소량이 어떻게 변하는지 이론값과 비교해 보세요.";
+    const band = rows[0]?.bandFreqs?.length ? ` · 측정 대역 ${rows[0].bandFreqs.map((f) => f.toFixed(0)).join("·")}Hz` : " · 측정: 전체 소리";
+    const msg = {
+      basic: `평균 감소량 ${avg(ok).toFixed(1)} dB (${rows[0]?.mode === "B" ? "B · AI" : "A · FFT"})`,
+      compare: `평균 감소량 A(FFT) ${avg(ok.filter((r) => r.mode === "A")).toFixed(1)} dB / B(AI) ${avg(ok.filter((r) => r.mode === "B")).toFixed(1)} dB`,
+      phase: "시간 오차가 커질수록 감소량이 어떻게 변하는지 이론값과 비교해 보세요.",
+      gain: "가장 잘 상쇄된 세기가 0dB 가 아니면 경로 보정의 크기가 그만큼 어긋난 것입니다.",
+    }[kind];
+    $("expStatus").textContent = (state.tripped ? "안전 정지로 중단 — " : "완료 — ") + msg + band;
     $("copyBtn").disabled = false;
   } catch (err) {
     console.error(err);
@@ -201,19 +220,23 @@ function lastColumn(r, kind) {
     if (r.mode !== "B") return "–";
     return `제시간 ${r.onTimePct == null ? "–" : r.onTimePct.toFixed(0) + "%"} · 차단 ${r.hybridBlockedPct == null ? "–" : r.hybridBlockedPct.toFixed(0) + "%"}`;
   }
+  if (kind === "gain") {
+    const tg = theoryGainDb(r.gainDb);
+    return Number.isFinite(tg) ? tg.toFixed(1) : "∞";
+  }
   const th = r.mainFreq ? theoryDb(r.mainFreq, r.dtMs) : NaN;
   return kind === "phase" && Number.isFinite(th) ? th.toFixed(1) : "–";
 }
 
 function renderRows(rows, kind) {
-  $("lastCol").textContent = kind === "compare" ? "B 제시간 · AI 차단" : "이론 최대 (dB)";
+  $("lastCol").textContent = kind === "compare" ? "B 제시간 · AI 차단" : kind === "gain" ? "이론 (dB)" : "이론 최대 (dB)";
   $("expRows").innerHTML = rows.map((r) => {
     const thText = lastColumn(r, kind);
     return `<tr>
       <td>${r.label}</td>
       <td>${r.offDb.toFixed(1)}</td>
-      <td>${r.onDb.toFixed(1)}</td>
-      <td class="${r.reductionDb > 0 ? "pos" : "neg"}">${r.reductionDb.toFixed(1)}</td>
+      <td>${r.stopped ? "안전 정지" : r.onDb.toFixed(1)}</td>
+      <td class="${r.stopped ? "neg" : r.reductionDb > 0 ? "pos" : "neg"}">${r.stopped ? "–" : r.reductionDb.toFixed(1)}</td>
       <td>${thText}</td>
     </tr>`;
   }).join("");
@@ -225,8 +248,11 @@ async function copySummary() {
     "[노이즈캔슬링 3단계 실험 결과]",
     `기기: ${detectPlatform()} / ${navigator.userAgent}`,
     `보정: 왕복 지연 ${c.delayMs.toFixed(2)}ms, 품질 ${c.quality.toFixed(0)}`,
-    `실험: ${{ phase: "시간 오차 실험", compare: "A vs B 비교", basic: "ON/OFF 반복" }[state.lastKind]}`,
-    ...state.lastRows.map((r) => `${r.label} [${r.mode === "B" ? "B·AI" : "A·FFT"}]: OFF ${r.offDb.toFixed(1)} / ON ${r.onDb.toFixed(1)} dBFS → 감소 ${r.reductionDb.toFixed(1)}dB`
+    `실험: ${{ phase: "시간 오차 실험", compare: "A vs B 비교", basic: "ON/OFF 반복", gain: "출력 세기 실험" }[state.lastKind]}`
+      + ` / 측정 대역: ${state.lastRows[0]?.bandFreqs?.length ? state.lastRows[0].bandFreqs.map((f) => f.toFixed(1)).join(", ") + "Hz" : "전체"}`,
+    ...state.lastRows.map((r) => `${r.label} [${r.mode === "B" ? "B·AI" : "A·FFT"}]: `
+      + (r.stopped ? `OFF ${r.offDb.toFixed(1)} dBFS / ON 안전 정지` : `OFF ${r.offDb.toFixed(1)} / ON ${r.onDb.toFixed(1)} dBFS → 감소 ${r.reductionDb.toFixed(1)}dB`)
+      + (state.lastKind === "gain" ? ` (이론 ${Number.isFinite(theoryGainDb(r.gainDb)) ? theoryGainDb(r.gainDb).toFixed(1) : "∞"}dB)` : "")
       + (r.mode === "B" ? ` (제시간 ${r.onTimePct == null ? "–" : r.onTimePct.toFixed(1)}%, AI 차단 ${r.hybridBlockedPct == null ? "–" : r.hybridBlockedPct.toFixed(1)}%)` : "")
       + `${r.mainFreq ? ` (주파수 ${r.mainFreq.toFixed(1)}Hz` + (state.lastKind === "phase" ? `, 이론 ${theoryDb(r.mainFreq, r.dtMs).toFixed(1)}dB)` : ")") : ""}`
       + `${r.clips ? `, 클리핑 ${r.clips}` : ""}`),
@@ -246,6 +272,7 @@ $("ancBtn").addEventListener("click", () => setAnc(!state.ctrl.enabled));
 $("basicBtn").addEventListener("click", () => experiment("basic"));
 $("phaseBtn").addEventListener("click", () => experiment("phase"));
 $("compareBtn").addEventListener("click", () => experiment("compare"));
+$("gainBtn").addEventListener("click", () => experiment("gain"));
 $("modeSel").addEventListener("change", () => {
   try {
     state.ctrl.setMode($("modeSel").value);

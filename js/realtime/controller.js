@@ -11,7 +11,6 @@ import { FrameRing, decimateWindow, lowpassTaps, sineConfig } from "./resample.j
 export const SETTINGS = {
   chunkA: 1024,           // A: 워클릿 → 메인 전송 단위 (48kHz 에서 약 21ms)
   chunkB: 128,            // B: 지연을 줄이려고 오디오 처리 단위마다 전송 (약 2.7ms)
-  levelFrames: 1024,      // 화면·실험용 소리 크기는 이 길이마다 한 번
   minLevelDb: -60,        // 이보다 작은 소음에는 반대파를 내지 않음
   maxFitError: 0.2,       // 과거 적합 오차가 크면 (예측 불가 소음) 출력 차단 — 인수인계 문서 Guarded FM 기준과 같음
   maxGainDb: 30,          // 스피커가 약한 진동수 보정 한도
@@ -42,11 +41,40 @@ export class AncController {
     this.state = { freqs: [], fitError: null, blocked: "준비 중", computeMs: 0, limited: 0, backtest: null };
     this.pending = [];   // A: 아직 채점하지 않은 과거 예측
     this.backtest = 1;   // A: 최근 예측 오차 (지수 평균) — 처음엔 차단 상태로 시작
-    this.acc = null;     // 소리 크기 묶음
     this.noiseHist = []; // 최근 원래 소음 크기 (B 입력 배율용)
     this.hybrid = null;
     this.busy = false;
     this.timing = { onTime: 0, late: 0 };
+    this.bandFreqs = [];
+    this.bandLocked = false;
+    this.trackTick = 0;
+  }
+
+  // ------------------------------------------------------------------
+  // 소리 크기를 잴 진동수 대역 (소음의 주 진동수 최대 3개)
+  // ------------------------------------------------------------------
+  updateBand(freqs) {
+    if (this.bandLocked || !freqs.length) return;
+    const next = freqs.slice(0, 3).map((f) => Math.round(f * 10) / 10);
+    const same = next.length === this.bandFreqs.length && next.every((f, i) => Math.abs(f - this.bandFreqs[i]) < 2);
+    if (same) return;
+    this.bandFreqs = next;
+    this.node?.port.postMessage({ type: "band", freqs: next });
+  }
+
+  /** 실험 동안 측정 진동수 고정 (OFF·ON 을 같은 기준으로 비교) */
+  lockBand() { this.bandLocked = true; return this.bandFreqs; }
+  unlockBand() { this.bandLocked = false; }
+
+  /** B 를 끈 동안 진동수 추적 (A 는 예측 과정에서 자동으로 추적) */
+  trackFreqs() {
+    if (++this.trackTick % 8 !== 0) return;
+    const win = decimateWindow(this.ring, this.fs, this.lpA);
+    if (!win) return;
+    let ms = 0;
+    for (const v of win.x) ms += v * v;
+    if (toDb(ms / win.x.length) < SETTINGS.minLevelDb) return;
+    this.updateBand(fitSineModel(win.x, this.cfg8k).freqs);
   }
 
   /** @param ort onnxruntime-web (없으면 B 모드 사용 불가) */
@@ -65,7 +93,6 @@ export class AncController {
 
   sendConfig() {
     const chunk = this.mode === "B" ? SETTINGS.chunkB : SETTINGS.chunkA;
-    this.acc = null;
     this.node.port.postMessage({ type: "config", R: this.R, chunk });
     this.node.port.postMessage({ type: "mode", mode: this.mode === "B" ? "block" : "sine" });
   }
@@ -118,23 +145,29 @@ export class AncController {
     this.timing.onTime += msg.onTime;
     this.timing.late += msg.late;
 
-    if (this.mode === "B") this.scheduleBlock();
-    else this.predictSine();
+    if (this.mode === "B") {
+      this.scheduleBlock();
+      if (!this.enabled) this.trackFreqs();
+    } else {
+      this.predictSine();
+    }
 
-    // 소리 크기는 levelFrames 단위로 묶어서 알림
-    const n = msg.xhat.length;
-    if (!this.acc) this.acc = { frames: 0, mic: 0, out: 0, xhat: 0, clips: 0, start: msg.start };
-    const a = this.acc;
-    a.frames += n; a.mic += msg.micMs * n; a.out += msg.outMs * n; a.xhat += msg.xhatMs * n; a.clips += msg.clips;
-    if (a.frames < SETTINGS.levelFrames) return;
-    this.acc = null;
-
+    // 소리 크기 (워클릿이 1024프레임마다 계산). 진동수 대역 값이 있으면 그것을 기본으로 사용
+    const L = msg.level;
+    if (!L) return;
+    const band = L.bandMicMs != null;
     const level = {
-      micDb: toDb(a.mic / a.frames), outDb: toDb(a.out / a.frames), noiseDb: toDb(a.xhat / a.frames),
-      micMs: a.mic / a.frames, clips: a.clips, on: msg.on, frame: a.start,
+      micMs: band ? L.bandMicMs : L.micMs,
+      noiseMs: band ? L.bandNoiseMs : L.xhatMs,
+      micDb: toDb(band ? L.bandMicMs : L.micMs),
+      noiseDb: toDb(band ? L.bandNoiseMs : L.xhatMs),
+      wideMicDb: toDb(L.micMs),
+      outDb: toDb(L.outMs),
+      band, bandFreqs: L.bandFreqs,
+      clips: L.clips, on: L.on, frame: L.start,
     };
     if (!this.enabled) {
-      this.noiseHist.push(a.xhat / a.frames);
+      this.noiseHist.push(L.xhatMs);
       if (this.noiseHist.length > 50) this.noiseHist.shift();
     }
     for (const fn of this.listeners) fn(level);
@@ -235,6 +268,7 @@ export class AncController {
       fitError = model.fitError;
       freqs = model.freqs;
       if (model.freqs.length) this.pending.push({ N0: win.N0, freqs: model.freqs, coef: model.coef });
+      this.updateBand(model.freqs);
       if (model.freqs.length === 0) blocked = "주기 성분 없음";
       else if (model.fitError > SETTINGS.maxFitError) blocked = "예측 불가 (적합 오차 큼)";
       else if (this.backtest > SETTINGS.maxBacktestErr) blocked = "예측 불가 (최근 예측이 빗나감)";
