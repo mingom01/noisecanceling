@@ -12,6 +12,7 @@
 | 2단계 | `measure.html` — 폰의 입출력 지연, 피드백 경로, AI 계산 속도 측정 | 완료 (실기기 측정 필요) |
 | 3단계 | `anc.html` — 실시간 상쇄 (A: FFT 예측기 / B: AI Hybrid 90ms) + 자동 ON/OFF·시간 오차·A vs B 비교 실험 | 완료 (실기기 실험 필요) |
 | 도구 | `noise.html` — 실험용 소음 발생기 (다른 기기에서 실행) | 완료 |
+| 도구 | `meter.html` — 소리 측정기: A가중 dB, 소음 진동수 성분, OFF/ON 감소량 (다른 폰에서 실행) | 완료 |
 | B | delay 90ms 재학습 모델(`model/d720/`, threshold 0.7) 3단계 연결 | 완료 (실기기 실험 필요) |
 
 ## 2단계 측정 방법 (폰에서)
@@ -92,6 +93,8 @@ js/
     experiment.js        자동 ON/OFF 실험, 시간 오차 실험, 이론값
     ui.js                3단계 화면
   noise/ui.js            소음 발생기
+  meter/                 소리 측정기 (aweight: A가중 필터, meter-worklet: 0.1초 측정,
+                         engine, segments: OFF/ON 구간, chart, calibration, ui)
 python/                  ONNX 변환, Python 레퍼런스, 검증용 정답 생성
 test/                    검증 스크립트
 ```
