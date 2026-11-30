@@ -68,6 +68,8 @@ async function calibrate() {
       console.error(err);
       if (!state.ctrl.node) await state.ctrl.start(null);
     }
+    state.ctrl.setTracking($("trackChk").checked);
+    $("trackChk").disabled = false;
     $("modeSel").value = "A";
     $("modeSel").disabled = !aiOk;
     $("modeInfo").textContent = aiOk ? "" : "AI 모델을 불러오지 못해 A만 사용할 수 있습니다 (인터넷 연결 확인).";
@@ -117,6 +119,18 @@ function onUpdate(lv, st) {
     const base = state.offBaseline.length ? Math.max(...state.offBaseline) : -Infinity;
     state.loudStreak = lv.on && lv.micDb > base + 6 ? state.loudStreak + 1 : 0;
     if (state.loudStreak > 25) return safetyStop("상쇄를 켰더니 오히려 소리가 커짐");
+  }
+
+  // 경로 추적 상태
+  if (!st.tracking) {
+    $("trackInfo").textContent = `경로 추적 꺼짐 — 보정 때 값 사용 (지연 ${st.calibDelayMs.toFixed(2)}ms)`;
+  } else if (!st.track) {
+    $("trackInfo").textContent = "경로 추적: 측정 중… (약 1.5초)";
+  } else {
+    const t = st.track;
+    const ago = ((performance.now() - t.at) / 1000).toFixed(1);
+    $("trackInfo").textContent = `경로 추적: 지연 ${t.delayMs.toFixed(2)}ms (보정 때 ${st.calibDelayMs.toFixed(2)}ms) · 품질 ${t.quality.toFixed(0)}`
+      + `${t.applied ? "" : " (품질 낮아 미적용)"}${t.jumped ? " · 경로 바뀜 감지" : ""} · ${ago}초 전 갱신`;
   }
 
   // B 상태
@@ -177,7 +191,7 @@ function applyTrim() {
 async function experiment(kind) {
   if (!state.ctrl || state.running) return;
   state.running = true;
-  const CONTROLS = ["ancBtn", "basicBtn", "phaseBtn", "compareBtn", "gainBtn", "calibBtn", "dtSlider", "gainSlider", "modeSel"];
+  const CONTROLS = ["ancBtn", "basicBtn", "phaseBtn", "compareBtn", "gainBtn", "calibBtn", "dtSlider", "gainSlider", "modeSel", "trackChk"];
   const enabledBefore = Object.fromEntries(CONTROLS.map((id) => [id, !$(id).disabled]));
   const modeBefore = state.ctrl.mode;
   for (const id of CONTROLS) $(id).disabled = true;
@@ -249,9 +263,11 @@ async function copySummary() {
     `기기: ${detectPlatform()} / ${navigator.userAgent}`,
     `보정: 왕복 지연 ${c.delayMs.toFixed(2)}ms, 품질 ${c.quality.toFixed(0)}`,
     `실험: ${{ phase: "시간 오차 실험", compare: "A vs B 비교", basic: "ON/OFF 반복", gain: "출력 세기 실험" }[state.lastKind]}`
-      + ` / 측정 대역: ${state.lastRows[0]?.bandFreqs?.length ? state.lastRows[0].bandFreqs.map((f) => f.toFixed(1)).join(", ") + "Hz" : "전체"}`,
+      + ` / 측정 대역: ${state.lastRows[0]?.bandFreqs?.length ? state.lastRows[0].bandFreqs.map((f) => f.toFixed(1)).join(", ") + "Hz" : "전체"}`
+      + ` / 경로 추적: ${state.lastRows[0]?.tracking ? "켜짐" : "꺼짐"}`,
     ...state.lastRows.map((r) => `${r.label} [${r.mode === "B" ? "B·AI" : "A·FFT"}]: `
       + (r.stopped ? `OFF ${r.offDb.toFixed(1)} dBFS / ON 안전 정지` : `OFF ${r.offDb.toFixed(1)} / ON ${r.onDb.toFixed(1)} dBFS → 감소 ${r.reductionDb.toFixed(1)}dB`)
+      + (r.trackDelayMs != null ? ` [추적 지연 ${r.trackDelayMs.toFixed(2)}ms]` : "")
       + (state.lastKind === "gain" ? ` (이론 ${Number.isFinite(theoryGainDb(r.gainDb)) ? theoryGainDb(r.gainDb).toFixed(1) : "∞"}dB)` : "")
       + (r.mode === "B" ? ` (제시간 ${r.onTimePct == null ? "–" : r.onTimePct.toFixed(1)}%, AI 차단 ${r.hybridBlockedPct == null ? "–" : r.hybridBlockedPct.toFixed(1)}%)` : "")
       + `${r.mainFreq ? ` (주파수 ${r.mainFreq.toFixed(1)}Hz` + (state.lastKind === "phase" ? `, 이론 ${Number.isFinite(theoryDb(r.mainFreq, r.dtMs)) ? theoryDb(r.mainFreq, r.dtMs).toFixed(1) : "∞"}dB)` : ")") : ""}`
@@ -273,6 +289,7 @@ $("basicBtn").addEventListener("click", () => experiment("basic"));
 $("phaseBtn").addEventListener("click", () => experiment("phase"));
 $("compareBtn").addEventListener("click", () => experiment("compare"));
 $("gainBtn").addEventListener("click", () => experiment("gain"));
+$("trackChk").addEventListener("change", () => state.ctrl?.setTracking($("trackChk").checked));
 $("modeSel").addEventListener("change", () => {
   try {
     state.ctrl.setMode($("modeSel").value);

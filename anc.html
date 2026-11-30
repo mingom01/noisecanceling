@@ -34,6 +34,7 @@
         <li>① 보정을 누르고(품질 80 이상이어야 진행), 끝나면 소음 발생기에서 <b>500~700Hz Sine</b>을 켭니다. 마이크 소리 크기가 <b>−40 ~ −30 dBFS</b>가 되도록 소음 발생기 볼륨을 맞춥니다.</li>
         <li>② 상쇄 켜기로 소리가 줄어드는지 확인하고, ③ 자동 실험으로 감소량을 측정합니다.</li>
       </ol>
+      <p class="muted small">실시간 경로 추적을 켜면 아주 작은 "쉬-" 소리(측정용 잡음)가 계속 나옵니다. 이 소리로 지연과 스피커 특성을 약 0.7초마다 다시 재서, 보정 후 지연이 바뀌거나 폰 주변 물건이 바뀌어도 자동으로 맞춥니다.</p>
       <p class="muted small">상쇄는 폰 마이크 위치에서 일어납니다. 귀를 폰 마이크 가까이 대면 차이를 들을 수 있지만, 큰 소리로 실험하지 마세요.</p>
     </section>
 
@@ -61,7 +62,11 @@
           </select>
         </label>
         <span id="modeInfo" class="muted small" style="align-self:center"></span>
+        <label style="flex-direction:row;align-items:center;gap:6px;color:var(--text);font-size:14px">
+          <input type="checkbox" id="trackChk" checked disabled /> 실시간 경로 추적
+        </label>
       </div>
+      <p id="trackInfo" class="muted small" style="margin:-4px 0 12px"></p>
       <section class="kpis four" style="margin-bottom:12px">
         <div class="kpi"><span class="label" id="kMicLabel">마이크 소리 크기</span><span id="kMic" class="value">–</span></div>
         <div class="kpi"><span class="label">상쇄 효과 (추정)</span><span id="kEffect" class="value">–</span></div>

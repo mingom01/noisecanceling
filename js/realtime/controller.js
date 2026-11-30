@@ -6,6 +6,7 @@
 import { fitSineModel } from "../fftPredictor.js";
 import { HybridBlockMode } from "./hybridMode.js";
 import { makeComponents, makePath } from "./path.js";
+import { PathTracker, TRACK, makeProbe } from "./pathTracker.js";
 import { FrameRing, decimateWindow, lowpassTaps, sineConfig } from "./resample.js";
 
 export const SETTINGS = {
@@ -29,8 +30,11 @@ export class AncController {
     this.fs = ctx.sampleRate;
     this.R = calib.R;
     this.path = makePath(calib.h, this.fs);
+    this.calib = { R: calib.R, path: this.path };
     this.onUpdate = onUpdate;
-    this.ring = new FrameRing(1 << 15);
+    this.ring = new FrameRing(1 << 16); // 경로 추적용 (probe 포함). 한 주기(32768프레임)를 통째로 읽으므로 넉넉히
+    this.clean = new FrameRing(1 << 15); // 예측용 (마이크에 도착한 probe 를 뺀 원래 소음)
+    this.probeMic = null;               // 마이크에 도착하는 probe 한 주기
     this.lpA = lowpassTaps(this.fs);
     this.lpB = lowpassTaps(this.fs, 3400, 47); // B 는 지연을 줄이려고 짧은 필터
     this.cfg8k = sineConfig();
@@ -48,6 +52,43 @@ export class AncController {
     this.bandFreqs = [];
     this.bandLocked = false;
     this.trackTick = 0;
+    this.probe = makeProbe(this.fs);
+    this.tracker = new PathTracker(this.probe, this.ring);
+    this.tracking = false;
+    this.track = null; // 최근 추적 결과 { delayMs, quality, usedAt, ... }
+  }
+
+  // ------------------------------------------------------------------
+  // 실시간 경로 추적
+  // ------------------------------------------------------------------
+  /** 켜면 측정 잡음을 내보내며 경로를 계속 갱신, 끄면 보정 때 경로로 되돌림 */
+  setTracking(on) {
+    this.tracking = on;
+    this.tracker.reset();
+    this.track = null;
+    this.probeMic = null;
+    if (!on) this.applyPath(this.calib.path, this.calib.R);
+    this.node?.port.postMessage({ type: "probe", on });
+  }
+
+  applyPath(path, R) {
+    this.path = path;
+    if (R !== this.R) {
+      this.R = R;
+      this.node?.port.postMessage({ type: "R", R });
+    }
+  }
+
+  pollTracker() {
+    if (!this.tracking) return;
+    const est = this.tracker.poll(this.bandFreqs);
+    if (!est) return;
+    const ok = est.quality >= TRACK.minQuality;
+    if (ok) {
+      this.applyPath(est, Math.round(est.R));
+      this.probeMic = est.probeAtMic();
+    }
+    this.track = { delayMs: est.delayMs, quality: est.quality, periods: est.periods, applied: ok, jumped: !!est.jumped, at: performance.now() };
   }
 
   // ------------------------------------------------------------------
@@ -69,7 +110,7 @@ export class AncController {
   /** B 를 끈 동안 진동수 추적 (A 는 예측 과정에서 자동으로 추적) */
   trackFreqs() {
     if (++this.trackTick % 8 !== 0) return;
-    const win = decimateWindow(this.ring, this.fs, this.lpA);
+    const win = decimateWindow(this.clean, this.fs, this.lpA);
     if (!win) return;
     let ms = 0;
     for (const v of win.x) ms += v * v;
@@ -88,6 +129,7 @@ export class AncController {
     this.source.connect(this.node);
     this.node.connect(this.ctx.destination);
     this.sendConfig();
+    this.node.port.postMessage({ type: "probe", table: this.probe.table, on: false });
     if (ort) this.hybrid = await HybridBlockMode.create(ort);
   }
 
@@ -142,6 +184,15 @@ export class AncController {
 
   onChunk(msg) {
     this.ring.push(msg.start, msg.xhat);
+    this.pollTracker();
+    if (this.tracking && this.probeMic) {
+      const N = this.probeMic.length;
+      const x = new Float32Array(msg.xhat.length);
+      for (let i = 0; i < x.length; i++) x[i] = msg.xhat[i] - this.probeMic[(msg.start + i) % N];
+      this.clean.push(msg.start, x);
+    } else {
+      this.clean.push(msg.start, msg.xhat);
+    }
     this.timing.onTime += msg.onTime;
     this.timing.late += msg.late;
 
@@ -180,6 +231,9 @@ export class AncController {
     return {
       ...this.state,
       mode: this.mode,
+      tracking: this.tracking,
+      track: this.track,
+      calibDelayMs: (1000 * this.calib.R) / this.fs,
       hybrid: this.mode === "B" && this.hybrid ? this.hybrid.summary() : null,
       onTimePct: total ? (100 * t.onTime) / total : null,
     };
@@ -199,7 +253,7 @@ export class AncController {
     if (this.busy || !this.enabled || !this.hybrid) return;
     this.busy = true;
     try {
-      const env = { ring: this.ring, fs: this.fs, lp: this.lpB, path: this.path, R: this.R, dtMs: this.dtMs };
+      const env = { ring: this.clean, fs: this.fs, lp: this.lpB, path: this.path, R: this.R, dtMs: this.dtMs };
       const block = await this.hybrid.step(env);
       if (block) this.node.port.postMessage({ type: "block", ...block }, [block.u.buffer, block.c.buffer]);
       const h = this.hybrid.summary();
@@ -225,9 +279,9 @@ export class AncController {
     while (this.pending.length) {
       const m = this.pending[0];
       const from = Math.ceil(m.N0 + this.R);
-      if (from + L > this.ring.last) break;
+      if (from + L > this.clean.last) break;
       this.pending.shift();
-      if (from < this.ring.last - this.ring.size + 1) continue;
+      if (from < this.clean.last - this.clean.size + 1) continue;
 
       let err = 0, pow = 0;
       for (let n = from; n < from + L; n += 4) {
@@ -237,7 +291,7 @@ export class AncController {
           const w = 2 * Math.PI * m.freqs[i] * t;
           p += m.coef[2 * i] * Math.sin(w) + m.coef[2 * i + 1] * Math.cos(w);
         }
-        const x = this.ring.at(n);
+        const x = this.clean.at(n);
         err += (x - p) ** 2;
         pow += x * x;
       }
@@ -248,7 +302,7 @@ export class AncController {
 
   predictSine() {
     const t0 = performance.now();
-    const win = decimateWindow(this.ring, this.fs, this.lpA);
+    const win = decimateWindow(this.clean, this.fs, this.lpA);
     if (!win) return;
 
     let rms = 0;

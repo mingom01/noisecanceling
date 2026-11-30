@@ -3,6 +3,7 @@
 //  - 내가 낸 반대파가 R 프레임 뒤 마이크에 들어올 값을 미리 기록해 두었다가 마이크 입력에서 빼서
 //    "원래 소음" 을 복원 (피드백 제거) → 메인 스레드로 보내 다음 예측에 사용
 //  - B 모드(block): 메인 스레드가 계산한 출력 블록을 정해진 프레임에 재생. 이미 지난 프레임 몫은 버리고 개수를 셈
+//  - 실시간 경로 추적용 측정 잡음(probe): 프레임 번호 % 주기 위치의 값을 출력에 더함
 //  - 출력 제한(클리핑 감시), 켜기/끄기 램프
 //  - 소리 크기 측정: 1024프레임마다 전체(150Hz 이상) 크기 + 소음 진동수 대역 크기(최대 3개 진동수,
 //    해당 진동수 성분만 골라 잼 → 방 소음의 영향을 거의 받지 않음)
@@ -46,6 +47,8 @@ class AncProcessor extends AudioWorkletProcessor {
     this.gain = 1;
     this.hp = { x: 0, y: 0 };
     this.bandFreqs = [];
+    this.probe = null;
+    this.probeOn = false;
     this.pendingLevel = null;
     this.resetChunk();
     this.resetLevel(0);
@@ -75,6 +78,11 @@ class AncProcessor extends AudioWorkletProcessor {
         this.fade = 0;
       } else if (m.type === "enable") {
         this.on = m.on;
+      } else if (m.type === "probe") {
+        if (m.table) this.probe = m.table;
+        this.probeOn = !!m.on && !!this.probe;
+      } else if (m.type === "R") {
+        this.R = m.R;
       } else if (m.type === "band") {
         this.bandFreqs = m.freqs.slice(0, 3);
         this.lv.restart = true;
@@ -169,6 +177,11 @@ class AncProcessor extends AudioWorkletProcessor {
       }
       if (this.fade < 1) this.fade = Math.min(1, this.fade + this.fadeStep);
 
+      // 측정 잡음은 상쇄 ON/OFF 와 상관없이 계속 (경로를 계속 추적하기 위해)
+      if (this.probeOn) {
+        const N = this.probe.length;
+        u += this.probe[((n % N) + N) % N];
+      }
       for (const ch of out) ch[i] = u;
 
       // 소리 크기: 전체(150Hz 고역통과 후) + 진동수 대역

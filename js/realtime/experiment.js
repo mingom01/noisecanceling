@@ -65,6 +65,8 @@ async function runCondition(ctrl, c, segSec, settleSec, onStep, bandFreqs) {
       stopped,
       bandFreqs,
       onTimePct: st.onTimePct,
+      tracking: st.tracking,
+      trackDelayMs: st.track?.applied ? st.track.delayMs : null,
       hybridBlockedPct: st.hybrid?.blockedPct ?? null,
       offDb: dbOf(off.ms),
       onDb: stopped ? NaN : dbOf(on.ms),
