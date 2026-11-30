@@ -23,6 +23,7 @@ export class FrameRing {
 
 /** 창 sinc 저역통과 필터 계수 (Blackman 창, 직류 이득 1) */
 export function lowpassTaps(fsIn, cutoffHz = 3400, taps = 95) {
+  // taps 가 적을수록 지연(half 프레임)이 줄지만 고주파 차단이 약해짐
   const half = (taps - 1) / 2;
   const fc = cutoffHz / fsIn;
   const h = new Float64Array(taps);
@@ -48,9 +49,12 @@ function filteredAt(ring, frame, { h, half }) {
  * ring 의 최신 데이터로 8kHz window 만들기
  * @returns { x: Float64Array(count), N0: t=0 에 해당하는 (소수) 프레임 번호 } 또는 데이터 부족 시 null
  */
-export function decimateWindow(ring, fsIn, lp, count = 1024, fsOut = 8000) {
+export function decimateWindow(ring, fsIn, lp, count = 1024, fsOut = 8000, endFrame = null) {
   const r = fsIn / fsOut;
-  const end = ring.last - lp.half - 1; // 필터가 미래 샘플을 쓸 수 있도록 끝에서 half 만큼 남김
+  // 마지막 샘플 위치 (필터가 미래 샘플을 쓸 수 있도록 끝에서 half 만큼 남김). endFrame 을 주면 그 위치 사용
+  const latest = ring.last - lp.half - 1;
+  if (endFrame != null && endFrame > latest) return null;
+  const end = endFrame ?? latest;
   const first = end - (count - 1) * r;
   if (first - lp.half < ring.last - ring.size + 2 || first < lp.half) return null;
 

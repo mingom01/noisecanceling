@@ -76,7 +76,7 @@ export class HybridEngine {
         hybrid[k] = s;
       }
       return {
-        fft: p.fft.pred, fftError: p.fft.fitError,
+        fft: p.fft.pred, fftError: p.fft.fitError, fftFreqs: p.fft.freqs,
         tcn: p.preds[1],
         fm: p.fm.pred, fmError: p.fm.fitError,
         features: p.features, featuresStd: p.featuresStd,

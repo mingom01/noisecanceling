@@ -219,3 +219,8 @@ table.info { width: 100%; border-collapse: collapse; font-size: 13px; }
 .hidden { display: none !important; }
 .kpis.four { grid-template-columns: repeat(4, 1fr); }
 @media (max-width: 820px) { .kpis.four { grid-template-columns: repeat(2, 1fr); } }
+
+@media (max-width: 520px) {
+  .slider-row .mono { min-width: 64px; }
+  .slider-row .muted { min-width: 0 !important; }
+}

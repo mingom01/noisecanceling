@@ -2,6 +2,7 @@
 //  - 메인 스레드가 보내 준 사인파 모델로 반대파를 샘플마다 합성 (모델 교체 시 부드럽게 섞음)
 //  - 내가 낸 반대파가 R 프레임 뒤 마이크에 들어올 값을 미리 기록해 두었다가 마이크 입력에서 빼서
 //    "원래 소음" 을 복원 (피드백 제거) → 메인 스레드로 보내 다음 예측에 사용
+//  - B 모드(block): 메인 스레드가 계산한 출력 블록을 정해진 프레임에 재생. 이미 지난 프레임 몫은 버리고 개수를 셈
 //  - 출력 제한(클리핑 감시), 켜기/끄기 램프, 소리 크기 측정
 
 const RING = 1 << 16;
@@ -25,6 +26,12 @@ class AncProcessor extends AudioWorkletProcessor {
     this.R = 0;
     this.chunk = 1024;
     this.contrib = new Float32Array(RING);
+    this.mode = "sine";
+    this.outRing = new Float32Array(RING);   // B: 프레임별 예약된 출력
+    this.cRing = new Float32Array(RING);     // B: 그 출력이 R 프레임 뒤 마이크에 도착할 값
+    this.nextFrame = 0;
+    this.onTime = 0;
+    this.late = 0;
     this.cur = null;
     this.prev = null;
     this.fade = 1;
@@ -45,6 +52,17 @@ class AncProcessor extends AudioWorkletProcessor {
         this.fadeStep = 1 / Math.max(1, Math.round(0.01 * sampleRate));
         this.rampStep = 1 / Math.round(0.02 * sampleRate);
         this.resetChunk();
+      } else if (m.type === "mode") {
+        this.mode = m.mode;
+      } else if (m.type === "block") {
+        for (let i = 0; i < m.u.length; i++) {
+          const n = m.start + i;
+          if (n < this.nextFrame) { this.late++; continue; }
+          const j = n & (RING - 1);
+          this.outRing[j] = m.u[i];
+          this.cRing[j] = m.c[i];
+          this.onTime++;
+        }
       } else if (m.type === "model") {
         this.prev = this.cur;
         this.cur = m.model;
@@ -89,8 +107,20 @@ class AncProcessor extends AudioWorkletProcessor {
       if (this.on && this.ramp < 1) this.ramp = Math.min(1, this.ramp + this.rampStep);
       if (!this.on && this.ramp > 0) this.ramp = Math.max(0, this.ramp - this.rampStep);
 
+      // B: 예약된 출력 꺼내기 (켜짐 여부와 상관없이 지난 값은 지움)
+      const bu = this.outRing[idx];
+      const bc = this.cRing[idx];
+      this.outRing[idx] = 0;
+      this.cRing[idx] = 0;
+
       let u = 0;
-      if (this.ramp > 0) {
+      if (this.ramp > 0 && this.mode === "block") {
+        const g = this.ramp * this.gain;
+        u = g * bu;
+        if (u > 0.95) { u = 0.95; this.clips++; }
+        if (u < -0.95) { u = -0.95; this.clips++; }
+        this.contrib[(n + this.R) & (RING - 1)] += g * bc;
+      } else if (this.ramp > 0) {
         const [u1, c1] = synth(this.cur, n, sr, this.dt, this.R);
         let uu = u1, cc = c1;
         if (this.fade < 1) {
@@ -124,10 +154,14 @@ class AncProcessor extends AudioWorkletProcessor {
           type: "chunk", start: this.startFrame, xhat: this.buf,
           micMs: this.sumMic / N, outMs: this.sumOut / N, xhatMs: this.sumXhat / N,
           clips: this.clips, on: this.on && this.ramp >= 1,
+          onTime: this.onTime, late: this.late,
         }, [this.buf.buffer]);
+        this.onTime = 0;
+        this.late = 0;
         this.resetChunk();
       }
     }
+    this.nextFrame = currentFrame + frames;
     return true;
   }
 }

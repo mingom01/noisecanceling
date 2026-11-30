@@ -26,6 +26,7 @@ export async function runExperiment(ctrl, conditions, { segSec = 2.5, settleSec 
   const rows = [];
   for (let i = 0; i < conditions.length; i++) {
     const c = conditions[i];
+    if (c.mode) ctrl.setMode(c.mode);
     ctrl.setTrim(c.dtMs ?? 0, c.gainDb ?? 0);
 
     onStep(`${c.label}: 상쇄 OFF 측정`, i / conditions.length);
@@ -38,8 +39,12 @@ export async function runExperiment(ctrl, conditions, { segSec = 2.5, settleSec 
     ctrl.setEnabled(false);
 
     const freqs = ctrl.state.freqs;
+    const st = ctrl.statusSummary();
     rows.push({
       ...c,
+      mode: ctrl.mode,
+      onTimePct: st.onTimePct,
+      hybridBlockedPct: st.hybrid?.blockedPct ?? null,
       offDb: 10 * Math.log10(off.ms),
       onDb: 10 * Math.log10(on.ms),
       reductionDb: 10 * Math.log10(off.ms / on.ms),
@@ -54,6 +59,12 @@ export async function runExperiment(ctrl, conditions, { segSec = 2.5, settleSec 
 
 /** 기본 실험: 시간 오차 없이 OFF/ON 3번 반복 */
 export const BASIC = [1, 2, 3].map((k) => ({ label: `${k}회`, dtMs: 0, gainDb: 0 }));
+
+/** A vs B 비교: OFF → A, OFF → B 를 번갈아 3번 (같은 소음, 같은 위치) */
+export const COMPARE = [1, 2, 3].flatMap((k) => [
+  { label: `A(FFT) ${k}회`, mode: "A", dtMs: 0, gainDb: 0 },
+  { label: `B(AI) ${k}회`, mode: "B", dtMs: 0, gainDb: 0 },
+]);
 
 /** 위상(시간) 오차 실험: 일부러 반대파를 늦춰서 상쇄가 어떻게 무너지는지 */
 export const PHASE = [0, 0.1, 0.25, 0.5, 1.0].map((dt) => ({ label: `+${dt}ms`, dtMs: dt, gainDb: 0 }));

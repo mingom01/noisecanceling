@@ -10,9 +10,9 @@
 |---|---|---|
 | 1단계 | `index.html` — 합성 소음으로 상쇄를 재현하는 시뮬레이터 | 완료 |
 | 2단계 | `measure.html` — 폰의 입출력 지연, 피드백 경로, AI 계산 속도 측정 | 완료 (실기기 측정 필요) |
-| 3단계 | `anc.html` — 실시간 상쇄 (A: FFT 예측기 + 자동 보정) + 자동 ON/OFF·시간 오차 실험 | 완료 (실기기 실험 필요) |
+| 3단계 | `anc.html` — 실시간 상쇄 (A: FFT 예측기 / B: AI Hybrid 90ms) + 자동 ON/OFF·시간 오차·A vs B 비교 실험 | 완료 (실기기 실험 필요) |
 | 도구 | `noise.html` — 실험용 소음 발생기 (다른 기기에서 실행) | 완료 |
-| B | delay 90ms 로 TCN·Gating 재학습 후 3단계에 Hybrid 연결 | 재학습 대기 |
+| B | delay 90ms 재학습 모델(`model/d720/`, threshold 0.7) 3단계 연결 | 완료 (실기기 실험 필요) |
 
 ## 2단계 측정 방법 (폰에서)
 
@@ -43,6 +43,7 @@
    ─▶ 경로 보정: 각 진동수마다 스피커→마이크 응답 H(f) 의 크기를 나누고 위상을 빼서
       u(t) = −(M/|H|)·cos(ωt − α − ∠H)  ─▶ 스피커
 ```
+- **B (AI Hybrid)**: 8ms 마다 1024샘플(8kHz) window → Hybrid V3.1(90ms 재학습)이 90~98ms 뒤 64샘플 예측 → 주 진동수 f 에서 1/|H(f)| 배, 위상 지연만큼 앞당겨 출력 블록 예약. 블록 경계를 고정 간격으로 유지하고, 계산이 밀리면 최신 데이터로 만들 수 있는 블록만 계산(나머지 건너뜀), 재생 시점이 지난 샘플은 버리고 "제시간 비율"로 표시합니다. 입력은 켜기 직전 소음 크기로 정한 고정 배율로 키웁니다(구간별 정규화 없음). 시간 여유가 약 4.5ms(90ms − 왕복 지연 85.5ms)라 계산 속도가 중요합니다.
 - 지연(약 85ms)은 H(f)의 위상에 들어 있어서, 반대파가 마이크에 도착하는 순간 소음과 정확히 반대가 되도록 미리 계산됩니다.
 - **출력 차단 (안전장치)**: 소음이 너무 작을 때 / 적합 오차 > 0.2 / **89ms 전에 한 예측을 실제 소리와 채점했을 때 오차 > 50%** 이면 반대파를 내지 않습니다. 켰는데 소리가 6dB 이상 커지거나 출력이 찌그러지면 자동 정지합니다.
 
@@ -53,6 +54,7 @@ index.html               1단계 시뮬레이터
 measure.html             2단계 측정
 css/style.css
 model/
+  d720/                  90ms 예측 재학습 모델 (TCN epoch19, Gating epoch12, threshold 0.7) — 3단계 B
   tcn.onnx               TCN V2 (epoch14 가중치 그대로 변환)
   gating.onnx            Gating Network (epoch23 가중치 그대로 변환)
   params.json            config(8kHz, 1024/160/64), 특징 mean/std 33개, threshold 0.5
@@ -83,7 +85,8 @@ js/
     resample.js          48kHz → 8kHz (저역통과 + 소수 위치 보간), 시간 기준 프레임 계산
     path.js              스피커→마이크 응답 H(f), 반대파 성분(크기·위상 보정)
     anc-worklet.js       반대파 합성, 피드백 제거, 켜기/끄기 램프, 클리핑 감시
-    controller.js        예측 루프, 출력 차단(적합 오차·예측 채점)
+    controller.js        예측 루프(A/B 전환), 출력 차단(적합 오차·예측 채점)
+    hybridMode.js        B: AI Hybrid 블록 예측, 블록 경계·건너뛰기, 입력 배율, 주 진동수 경로 보정
     experiment.js        자동 ON/OFF 실험, 시간 오차 실험, 이론값
     ui.js                3단계 화면
   noise/ui.js            소음 발생기
@@ -101,6 +104,9 @@ test/                    검증 스크립트
 | 2단계 분석 (가짜 녹음) | 정답 지연 23.4 / 61~64 / 37.05ms 를 회차별 0.02ms 이내로 찾음, 극성 반전 판별, 소리 없음 → "신뢰 불가" 판정 |
 | 3단계 수식 (Node) | 48k→8k 변환 후 150ms 앞 예측 72.6dB, H(f) 크기·위상 정확, 경로를 거친 상쇄 80dB |
 | 3단계 전체 (브라우저 가상 스피커 85.7ms + 필터) | 보정 88.99ms, Sine 600Hz 65dB, Complex(600·750·960Hz) 59.7dB, FM 0.0dB(출력 차단, 소음 증가 없음). 시간 오차 +0.1/+0.25/+0.5/+1ms 측정값이 이론값과 일치 (8.5/0.8/−4.2/−5.6dB) |
+| 90ms 모델 (Python·JS vs 재학습자 fixture 12구간) | 전문가·특징·가중치·최종 출력 상대 오차 ≤ 1.3e-6, 차단 여부 모두 일치 |
+| B 블록 상쇄 (Node, 모든 블록 제시간 가정, 가상 경로 85.7ms + 고역통과) | Sine 29.5dB, AM 6.6dB, FM 6.9dB (A는 FM에서 출력 차단 0dB) |
+| B 전체 (브라우저, 느린 테스트 PC 블록당 약 8ms) | 가상 경로 60ms: 제시간 88~99%, 4.8~9.2dB / 85.7ms: 제시간 5~14%, 0.3~0.5dB (늦은 블록은 버려서 소음 증가 없음) |
 | 2단계 전체 (브라우저 가상 루프백) | 지연 0ms → 20.6ms, 23.4ms → 44.0ms (차이 정확히 23.4ms, 20.6ms는 브라우저 가상 마이크 경로의 기본 지연) |
 
 ```bash
@@ -109,6 +115,8 @@ node compare_fixtures.mjs <onnxruntime-node 설치 폴더>   # Python ↔ JS 일
 node simulate_check.mjs <onnxruntime-node 설치 폴더>     # 1단계 유형별 성능
 node measure_analysis.mjs                                # 2단계 분석 정확도
 node realtime_check.mjs                                  # 3단계 수식
+node compare_fixtures.mjs <폴더> model/d720 fixtures_d720.json   # 90ms 모델 일치
+node hybrid_block_check.mjs <폴더>                       # B 블록 상쇄
 ```
 
 ## PC에서 실행

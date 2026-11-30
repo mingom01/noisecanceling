@@ -6,12 +6,14 @@
   <title>3단계 · 실시간 상쇄 — AI 노이즈 캔슬링</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="css/style.css" />
+  <!-- ONNX Runtime Web (B 모드: AI Hybrid 실행) -->
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
 </head>
 <body>
   <header class="top">
     <div>
       <h1>실시간 상쇄</h1>
-      <p class="sub">마이크로 소음을 듣고, 지연만큼 앞을 예측해 반대 위상의 소리를 스피커로 냅니다 (FFT 예측기)</p>
+      <p class="sub">마이크로 소음을 듣고, 지연만큼 앞을 예측해 반대 위상의 소리를 스피커로 냅니다 (A: FFT 예측기 / B: AI Hybrid)</p>
       <nav class="nav">
         <a href="index.html">1단계 · 시뮬레이터</a>
         <a href="measure.html">2단계 · 지연·피드백 측정</a>
@@ -51,6 +53,15 @@
         <h2>② 실시간 상쇄</h2>
         <button id="ancBtn" class="primary big-btn" disabled>상쇄 켜기</button>
       </div>
+      <div class="controls" style="margin-bottom:12px">
+        <label>예측 방식
+          <select id="modeSel" disabled>
+            <option value="A">A · FFT 예측기 (진동수별 보정)</option>
+            <option value="B">B · AI Hybrid V3.1 (90ms 재학습)</option>
+          </select>
+        </label>
+        <span id="modeInfo" class="muted small" style="align-self:center"></span>
+      </div>
       <section class="kpis four" style="margin-bottom:12px">
         <div class="kpi"><span class="label">마이크 소리 크기</span><span id="kMic" class="value">–</span></div>
         <div class="kpi"><span class="label">상쇄 효과 (추정)</span><span id="kEffect" class="value">–</span></div>
@@ -63,6 +74,7 @@
         <span><i style="background:var(--c-obs)"></i>복원한 원래 소음</span>
       </div>
       <p id="detail" class="muted small mono" style="text-align:left;margin:8px 0 0"></p>
+      <p id="detailB" class="muted small mono hidden" style="text-align:left;margin:4px 0 0"></p>
 
       <div class="slider-row">
         <span class="muted" style="min-width:92px">시간 오차</span>
@@ -84,14 +96,16 @@
         <div class="audio-row">
           <button id="basicBtn" disabled>ON/OFF 3회 (약 20초)</button>
           <button id="phaseBtn" disabled>시간 오차 실험 (약 30초)</button>
+          <button id="compareBtn" disabled>A vs B 비교 (약 40초)</button>
         </div>
       </div>
       <p id="expStatus" class="muted small" style="margin:0 0 8px">상쇄를 끄고 켜기를 번갈아 하며 마이크 소리 크기를 비교합니다. 실험 중에는 조용히 해 주세요.</p>
       <table class="methods">
-        <thead><tr><th>조건</th><th>OFF (dBFS)</th><th>ON (dBFS)</th><th>감소량 (dB)</th><th>이론 최대 (dB)</th></tr></thead>
+        <thead><tr><th>조건</th><th>OFF (dBFS)</th><th>ON (dBFS)</th><th>감소량 (dB)</th><th id="lastCol">이론 최대 (dB)</th></tr></thead>
         <tbody id="expRows"></tbody>
       </table>
-      <p class="muted small">이론 최대 = 진폭이 같고 시간 오차만 있을 때의 감소량 −20·log₁₀(2|sin(πf·Δt)|). 시간 오차 0에서는 다른 오차(예측·진폭·반사음)로 제한됩니다.</p>
+      <p class="muted small">이론 최대 = 진폭이 같고 시간 오차만 있을 때의 감소량 −20·log₁₀(2|sin(πf·Δt)|). 시간 오차 0에서는 다른 오차(예측·진폭·반사음)로 제한됩니다.
+        A vs B 비교에서는 마지막 열에 B의 제시간 비율(늦게 계산되어 버린 출력 제외)과 AI 출력 차단 비율을 표시합니다.</p>
       <div class="audio-row" style="margin-top:10px">
         <button id="copyBtn" disabled>결과 요약 복사</button>
       </div>

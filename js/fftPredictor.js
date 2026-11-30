@@ -80,6 +80,6 @@ export function fitSineModel(x, cfg) {
 /** x: Float64Array(1024) → { pred: Float64Array(64), fitError }  (Hybrid 의 FFT 전문가) */
 export function predictFFT(x, cfg) {
   const { freqs, coef, fitError } = fitSineModel(x, cfg);
-  if (freqs.length === 0) return { pred: new Float64Array(cfg.outputLength), fitError };
-  return { pred: matVec(makeMatrix(freqs, cfg.ty), coef), fitError };
+  if (freqs.length === 0) return { pred: new Float64Array(cfg.outputLength), fitError, freqs };
+  return { pred: matVec(makeMatrix(freqs, cfg.ty), coef), fitError, freqs };
 }

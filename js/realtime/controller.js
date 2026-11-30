@@ -1,13 +1,17 @@
 // 실시간 상쇄 제어 (메인 스레드)
-//  워클릿이 보낸 "원래 소음" 조각을 모아 8kHz window 로 만들고,
-//  FFT 사인파 모델을 찾아 경로 보정값과 함께 워클릿으로 보낸다.
+//  워클릿이 보낸 "원래 소음" 조각을 모아 예측하고 반대파 정보를 워클릿으로 보낸다.
+//   A: FFT 사인파 모델 → 워클릿이 샘플마다 합성 (경로 보정은 진동수 성분별)
+//   B: AI Hybrid(90ms) 블록 예측 → 워클릿이 정해진 프레임에 재생
 
 import { fitSineModel } from "../fftPredictor.js";
+import { HybridBlockMode } from "./hybridMode.js";
 import { makeComponents, makePath } from "./path.js";
 import { FrameRing, decimateWindow, lowpassTaps, sineConfig } from "./resample.js";
 
 export const SETTINGS = {
-  chunk: 1024,            // 워클릿 → 메인 전송 단위 (48kHz 에서 약 21ms)
+  chunkA: 1024,           // A: 워클릿 → 메인 전송 단위 (48kHz 에서 약 21ms)
+  chunkB: 128,            // B: 지연을 줄이려고 오디오 처리 단위마다 전송 (약 2.7ms)
+  levelFrames: 1024,      // 화면·실험용 소리 크기는 이 길이마다 한 번
   minLevelDb: -60,        // 이보다 작은 소음에는 반대파를 내지 않음
   maxFitError: 0.2,       // 과거 적합 오차가 크면 (예측 불가 소음) 출력 차단 — 인수인계 문서 Guarded FM 기준과 같음
   maxGainDb: 30,          // 스피커가 약한 진동수 보정 한도
@@ -28,21 +32,163 @@ export class AncController {
     this.path = makePath(calib.h, this.fs);
     this.onUpdate = onUpdate;
     this.ring = new FrameRing(1 << 15);
-    this.lp = lowpassTaps(this.fs);
+    this.lpA = lowpassTaps(this.fs);
+    this.lpB = lowpassTaps(this.fs, 3400, 47); // B 는 지연을 줄이려고 짧은 필터
     this.cfg8k = sineConfig();
+    this.mode = "A";
     this.enabled = false;
+    this.dtMs = 0;
     this.listeners = new Set();
     this.state = { freqs: [], fitError: null, blocked: "준비 중", computeMs: 0, limited: 0, backtest: null };
-    this.pending = [];   // 아직 채점하지 않은 과거 예측
-    this.backtest = 1;   // 최근 예측 오차 (지수 평균) — 처음엔 차단 상태로 시작
+    this.pending = [];   // A: 아직 채점하지 않은 과거 예측
+    this.backtest = 1;   // A: 최근 예측 오차 (지수 평균) — 처음엔 차단 상태로 시작
+    this.acc = null;     // 소리 크기 묶음
+    this.noiseHist = []; // 최근 원래 소음 크기 (B 입력 배율용)
+    this.hybrid = null;
+    this.busy = false;
+    this.timing = { onTime: 0, late: 0 };
   }
+
+  /** @param ort onnxruntime-web (없으면 B 모드 사용 불가) */
+  async start(ort) {
+    await this.ctx.audioWorklet.addModule(new URL("./anc-worklet.js", import.meta.url));
+    this.source = this.ctx.createMediaStreamSource(this.stream);
+    this.node = new AudioWorkletNode(this.ctx, "anc-processor", {
+      numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+    });
+    this.node.port.onmessage = (e) => e.data.type === "chunk" && this.onChunk(e.data);
+    this.source.connect(this.node);
+    this.node.connect(this.ctx.destination);
+    this.sendConfig();
+    if (ort) this.hybrid = await HybridBlockMode.create(ort);
+  }
+
+  sendConfig() {
+    const chunk = this.mode === "B" ? SETTINGS.chunkB : SETTINGS.chunkA;
+    this.acc = null;
+    this.node.port.postMessage({ type: "config", R: this.R, chunk });
+    this.node.port.postMessage({ type: "mode", mode: this.mode === "B" ? "block" : "sine" });
+  }
+
+  stop() {
+    this.setEnabled(false);
+    this.source?.disconnect();
+    this.node?.disconnect();
+  }
+
+  setMode(mode) {
+    if (mode === "B" && !this.hybrid) throw new Error("AI 모델을 아직 불러오지 못했습니다.");
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.hybrid?.reset();
+    this.timing = { onTime: 0, late: 0 };
+    this.sendConfig();
+    if (this.enabled) this.prepareB();
+  }
+
+  setEnabled(on) {
+    this.enabled = on;
+    if (on) this.prepareB();
+    this.node?.port.postMessage({ type: "enable", on });
+  }
+
+  /** B: 켜기 직전 약 0.25초의 원래 소음 크기로 입력 배율 고정 */
+  prepareB() {
+    if (this.mode !== "B" || !this.hybrid) return;
+    this.hybrid.reset();
+    const recent = this.noiseHist.slice(-12);
+    const ms = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : 1e-6;
+    this.hybrid.setInputGainFrom(ms);
+    this.timing = { onTime: 0, late: 0 };
+  }
+
+  setTrim(dtMs, gainDb) {
+    this.dtMs = dtMs;
+    this.node?.port.postMessage({ type: "trim", dtMs, gainDb });
+  }
+
+  /** 소리 크기 리스너 (실험 측정용, 약 21ms 마다) */
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  onChunk(msg) {
+    this.ring.push(msg.start, msg.xhat);
+    this.timing.onTime += msg.onTime;
+    this.timing.late += msg.late;
+
+    if (this.mode === "B") this.scheduleBlock();
+    else this.predictSine();
+
+    // 소리 크기는 levelFrames 단위로 묶어서 알림
+    const n = msg.xhat.length;
+    if (!this.acc) this.acc = { frames: 0, mic: 0, out: 0, xhat: 0, clips: 0, start: msg.start };
+    const a = this.acc;
+    a.frames += n; a.mic += msg.micMs * n; a.out += msg.outMs * n; a.xhat += msg.xhatMs * n; a.clips += msg.clips;
+    if (a.frames < SETTINGS.levelFrames) return;
+    this.acc = null;
+
+    const level = {
+      micDb: toDb(a.mic / a.frames), outDb: toDb(a.out / a.frames), noiseDb: toDb(a.xhat / a.frames),
+      micMs: a.mic / a.frames, clips: a.clips, on: msg.on, frame: a.start,
+    };
+    if (!this.enabled) {
+      this.noiseHist.push(a.xhat / a.frames);
+      if (this.noiseHist.length > 50) this.noiseHist.shift();
+    }
+    for (const fn of this.listeners) fn(level);
+    this.onUpdate(level, this.statusSummary());
+  }
+
+  statusSummary() {
+    const t = this.timing;
+    const total = t.onTime + t.late;
+    return {
+      ...this.state,
+      mode: this.mode,
+      hybrid: this.mode === "B" && this.hybrid ? this.hybrid.summary() : null,
+      onTimePct: total ? (100 * t.onTime) / total : null,
+    };
+  }
+
+  // ------------------------------------------------------------------
+  // B: AI Hybrid 블록 예측 (한 번에 하나씩, 밀리면 건너뜀)
+  // ------------------------------------------------------------------
+  /** 대기 중인 마이크 조각을 먼저 다 받은 뒤(setTimeout 0) 최신 데이터로 계산 */
+  scheduleBlock() {
+    if (this.busy || this.scheduled || !this.enabled) return;
+    this.scheduled = true;
+    setTimeout(() => { this.scheduled = false; this.runBlock(); }, 0);
+  }
+
+  async runBlock() {
+    if (this.busy || !this.enabled || !this.hybrid) return;
+    this.busy = true;
+    try {
+      const env = { ring: this.ring, fs: this.fs, lp: this.lpB, path: this.path, R: this.R, dtMs: this.dtMs };
+      const block = await this.hybrid.step(env);
+      if (block) this.node.port.postMessage({ type: "block", ...block }, [block.u.buffer, block.c.buffer]);
+      const h = this.hybrid.summary();
+      this.state = { ...this.state, blocked: "", computeMs: h.computeMedian, freqs: h.lastF ? [h.lastF] : [] };
+    } catch (err) {
+      console.error(err);
+    }
+    this.busy = false;
+    // 다음 블록은 다음 마이크 조각이 도착했을 때 시작한다.
+    // (계산 중 쌓인 조각을 먼저 처리해야 최신 데이터로 예측하고, 밀린 블록을 건너뛸 수 있음)
+  }
+
+  // ------------------------------------------------------------------
+  // A: FFT 사인파 모델
+  // ------------------------------------------------------------------
 
   /**
    * 예측 채점: R 프레임 뒤(반대파가 마이크에 도착하는 시점)를 예측했던 과거 모델을
    * 그 구간의 실제 소음(복원값)과 비교 → 오차 비율을 지수 평균
    */
   scorePast() {
-    const L = SETTINGS.chunk;
+    const L = SETTINGS.chunkA;
     while (this.pending.length) {
       const m = this.pending[0];
       const from = Math.ceil(m.N0 + this.R);
@@ -67,53 +213,9 @@ export class AncController {
     }
   }
 
-  async start() {
-    await this.ctx.audioWorklet.addModule(new URL("./anc-worklet.js", import.meta.url));
-    this.source = this.ctx.createMediaStreamSource(this.stream);
-    this.node = new AudioWorkletNode(this.ctx, "anc-processor", {
-      numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
-    });
-    this.node.port.postMessage({ type: "config", R: this.R, chunk: SETTINGS.chunk });
-    this.node.port.onmessage = (e) => e.data.type === "chunk" && this.onChunk(e.data);
-    this.source.connect(this.node);
-    this.node.connect(this.ctx.destination);
-  }
-
-  stop() {
-    this.setEnabled(false);
-    this.source?.disconnect();
-    this.node?.disconnect();
-  }
-
-  setEnabled(on) {
-    this.enabled = on;
-    this.node?.port.postMessage({ type: "enable", on });
-  }
-
-  setTrim(dtMs, gainDb) {
-    this.node?.port.postMessage({ type: "trim", dtMs, gainDb });
-  }
-
-  /** 조각마다 호출되는 리스너 (실험 측정용) */
-  subscribe(fn) {
-    this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
-  }
-
-  onChunk(msg) {
-    this.ring.push(msg.start, msg.xhat);
-    const level = {
-      micDb: toDb(msg.micMs), outDb: toDb(msg.outMs), noiseDb: toDb(msg.xhatMs),
-      micMs: msg.micMs, clips: msg.clips, on: msg.on, frame: msg.start,
-    };
-    this.predict();
-    for (const fn of this.listeners) fn(level);
-    this.onUpdate(level, this.state);
-  }
-
-  predict() {
+  predictSine() {
     const t0 = performance.now();
-    const win = decimateWindow(this.ring, this.fs, this.lp);
+    const win = decimateWindow(this.ring, this.fs, this.lpA);
     if (!win) return;
 
     let rms = 0;

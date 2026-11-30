@@ -1,5 +1,6 @@
 // Python 레퍼런스(fixtures.json) 와 JS 구현 결과 비교
-// 사용법: node compare_fixtures.mjs <onnxruntime-node 가 설치된 폴더>
+// 사용법: node compare_fixtures.mjs <onnxruntime-node 가 설치된 폴더> [모델 폴더=model] [fixture=fixtures.json]
+//   90ms 모델: node compare_fixtures.mjs <폴더> model/d720 fixtures_d720.json
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -12,13 +13,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.join(process.argv[2] ?? here, "noop.js"));
 const ort = require("onnxruntime-node");
 
-const params = JSON.parse(readFileSync(path.join(here, "../model/params.json"), "utf8"));
-const fixtures = JSON.parse(readFileSync(path.join(here, "fixtures.json"), "utf8"));
+const modelDir = path.join(here, "..", process.argv[3] ?? "model");
+const params = JSON.parse(readFileSync(path.join(modelDir, "params.json"), "utf8"));
+const fixtures = JSON.parse(readFileSync(path.join(here, process.argv[4] ?? "fixtures.json"), "utf8"));
 
 const engine = await HybridEngine.create(
   ort, params,
-  path.join(here, "../model/tcn.onnx"),
-  path.join(here, "../model/gating.onnx"),
+  path.join(modelDir, "tcn.onnx"),
+  path.join(modelDir, "gating.onnx"),
 );
 
 // 상대 오차: max|a-b| / (max|b| + 1e-6)
