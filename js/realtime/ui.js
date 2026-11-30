@@ -254,7 +254,7 @@ async function copySummary() {
       + (r.stopped ? `OFF ${r.offDb.toFixed(1)} dBFS / ON 안전 정지` : `OFF ${r.offDb.toFixed(1)} / ON ${r.onDb.toFixed(1)} dBFS → 감소 ${r.reductionDb.toFixed(1)}dB`)
       + (state.lastKind === "gain" ? ` (이론 ${Number.isFinite(theoryGainDb(r.gainDb)) ? theoryGainDb(r.gainDb).toFixed(1) : "∞"}dB)` : "")
       + (r.mode === "B" ? ` (제시간 ${r.onTimePct == null ? "–" : r.onTimePct.toFixed(1)}%, AI 차단 ${r.hybridBlockedPct == null ? "–" : r.hybridBlockedPct.toFixed(1)}%)` : "")
-      + `${r.mainFreq ? ` (주파수 ${r.mainFreq.toFixed(1)}Hz` + (state.lastKind === "phase" ? `, 이론 ${theoryDb(r.mainFreq, r.dtMs).toFixed(1)}dB)` : ")") : ""}`
+      + `${r.mainFreq ? ` (주파수 ${r.mainFreq.toFixed(1)}Hz` + (state.lastKind === "phase" ? `, 이론 ${Number.isFinite(theoryDb(r.mainFreq, r.dtMs)) ? theoryDb(r.mainFreq, r.dtMs).toFixed(1) : "∞"}dB)` : ")") : ""}`
       + `${r.clips ? `, 클리핑 ${r.clips}` : ""}`),
   ];
   const text = lines.join("\n");
