@@ -41,6 +41,8 @@ export class AncController {
     this.mode = "A";
     this.enabled = false;
     this.dtMs = 0;
+    this.trim = { dtMs: 0, gainDb: 0 };   // 실험용 (시간 오차·출력 세기 실험)
+    this.target = { dtMs: 0, gainDb: 0 }; // 상쇄 위치 옮기기 (측정기 위치)
     this.listeners = new Set();
     this.state = { freqs: [], fitError: null, blocked: "준비 중", computeMs: 0, limited: 0, backtest: null };
     this.pending = [];   // A: 아직 채점하지 않은 과거 예측
@@ -171,7 +173,22 @@ export class AncController {
     this.timing = { onTime: 0, late: 0 };
   }
 
+  /** 실험용 시간·크기 조정 (실험마다 바뀜) */
   setTrim(dtMs, gainDb) {
+    this.trim = { dtMs, gainDb };
+    this.sendTrim();
+  }
+
+  /** 상쇄 위치 옮기기용 시간·크기 조정 (실험과 별개로 유지) */
+  setTarget(dtMs, gainDb) {
+    this.target = { dtMs, gainDb };
+    this.sendTrim();
+  }
+
+  /** 워클릿에는 두 조정의 합을 보낸다 */
+  sendTrim() {
+    const dtMs = this.trim.dtMs + this.target.dtMs;
+    const gainDb = this.trim.gainDb + this.target.gainDb;
     this.dtMs = dtMs;
     this.node?.port.postMessage({ type: "trim", dtMs, gainDb });
   }

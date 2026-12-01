@@ -7,6 +7,7 @@ import { playAndRecord, prepareAudio, setPlayAndRecordSession } from "../measure
 import { makeStimulus } from "../measure/stimulus.js";
 import { AncController } from "./controller.js";
 import { BASIC, COMPARE, GAIN, PHASE, runExperiment, theoryDb, theoryGainDb } from "./experiment.js";
+import { initTargetUi } from "./targetUi.js";
 
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -19,6 +20,7 @@ const state = {
   audio: null, calib: null, ctrl: null, running: false,
   history: [], offBaseline: [], loudStreak: 0, lastRows: null, lastKind: null,
 };
+const target = initTargetUi((t) => state.ctrl?.setTarget(t.dtMs, t.gainDb));
 const HISTORY = 700; // 약 15초 (21ms × 700)
 const MIN_QUALITY = 80; // 보정 품질이 이보다 낮으면 경로 측정을 믿을 수 없음 (정상 120~150)
 
@@ -57,6 +59,7 @@ async function calibrate() {
 
     state.ctrl?.stop();
     state.ctrl = new AncController(ctx, stream, state.calib, onUpdate);
+    { const t = target.get(); state.ctrl.target = { dtMs: t.dtMs, gainDb: t.gainDb }; }
     let aiOk = false;
     try {
       if (!window.ort) throw new Error("ONNX Runtime 을 불러오지 못함");
@@ -117,7 +120,9 @@ function onUpdate(lv, st) {
   if (state.ctrl.enabled && lv.clips > 50) return safetyStop("출력이 너무 커서 찌그러짐");
   if (state.ctrl.enabled && !state.running) {
     const base = state.offBaseline.length ? Math.max(...state.offBaseline) : -Infinity;
-    state.loudStreak = lv.on && lv.micDb > base + 6 ? state.loudStreak + 1 : 0;
+    // 측정기 위치에서 상쇄할 때는 폰 마이크 쪽이 커지는 게 정상이므로 기준을 넓힘
+    const margin = target.get().mode === "meter" ? 12 : 6;
+    state.loudStreak = lv.on && lv.micDb > base + margin ? state.loudStreak + 1 : 0;
     if (state.loudStreak > 25) return safetyStop("상쇄를 켰더니 오히려 소리가 커짐");
   }
 
@@ -265,6 +270,7 @@ async function copySummary() {
     `실험: ${{ phase: "시간 오차 실험", compare: "A vs B 비교", basic: "ON/OFF 반복", gain: "출력 세기 실험" }[state.lastKind]}`
       + ` / 측정 대역: ${state.lastRows[0]?.bandFreqs?.length ? state.lastRows[0].bandFreqs.map((f) => f.toFixed(1)).join(", ") + "Hz" : "전체"}`
       + ` / 경로 추적: ${state.lastRows[0]?.tracking ? "켜짐" : "꺼짐"}`,
+    `상쇄 위치: ${target.describe()}`,
     ...state.lastRows.map((r) => `${r.label} [${r.mode === "B" ? "B·AI" : "A·FFT"}]: `
       + (r.stopped ? `OFF ${r.offDb.toFixed(1)} dBFS / ON 안전 정지` : `OFF ${r.offDb.toFixed(1)} / ON ${r.onDb.toFixed(1)} dBFS → 감소 ${r.reductionDb.toFixed(1)}dB`)
       + (r.trackDelayMs != null ? ` [추적 지연 ${r.trackDelayMs.toFixed(2)}ms]` : "")
