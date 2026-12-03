@@ -35,9 +35,9 @@
     </section>
 
     <section class="kpis four" style="margin-bottom:12px">
-      <div class="kpi"><span class="label">소리 크기 (A가중, 측정 앱과 같은 방식)</span><span class="value"><span id="kA">–</span> <small class="unit">dBFS</small></span></div>
-      <div class="kpi"><span class="label">소음 진동수 성분만</span><span class="value"><span id="kBand">–</span> <small class="unit">dBFS</small></span></div>
-      <div class="kpi"><span class="label">가중 없음 (전체)</span><span class="value"><span id="kZ">–</span> <small class="unit">dBFS</small></span></div>
+      <div class="kpi"><span class="label">소리 크기 (A가중, 측정 앱과 같은 방식)</span><span class="value"><span id="kA">–</span> <small class="unit">dB</small></span></div>
+      <div class="kpi"><span class="label">소음 진동수 성분만</span><span class="value"><span id="kBand">–</span> <small class="unit">dB</small></span></div>
+      <div class="kpi"><span class="label">가중 없음 (전체)</span><span class="value"><span id="kZ">–</span> <small class="unit">dB</small></span></div>
       <div class="kpi"><span class="label">상태</span><span id="kState" class="value" style="font-size:16px">–</span></div>
     </section>
 
@@ -66,8 +66,8 @@
     </section>
 
     <section class="card">
-      <div class="card-head"><h2>보정 (선택)</h2></div>
-      <p class="muted small">웹은 마이크의 상대 크기만 알 수 있습니다. 소음 측정 앱과 나란히 두고, 앱에 보이는 숫자를 입력하면 같은 기준으로 맞춰집니다.</p>
+      <div class="card-head"><h2>보정 (선택, 더 정확하게)</h2></div>
+      <p class="muted small">웹은 원래 마이크의 상대 크기(dBFS, 마이크 최대치를 0으로 둔 값)만 알 수 있어서, 처음에는 스마트폰 평균값으로 추정한 dB를 보여 줍니다. 소음 측정 앱과 나란히 두고 앱 숫자를 입력하면 그 앱과 같은 기준으로 맞춰집니다.</p>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label>측정 앱 숫자 <input id="refDb" type="number" step="0.1" placeholder="예: 68" style="width:90px" /> dB</label>
         <button id="calBtn">지금 값으로 맞추기</button>

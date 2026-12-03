@@ -3,25 +3,26 @@
 import { MeterEngine } from "./engine.js";
 import { SegmentRecorder } from "./segments.js";
 import { LevelChart } from "./chart.js";
-import { loadOffset, saveOffset, offsetFor } from "./calibration.js";
+import { loadOffset, saveOffset, offsetFor, ESTIMATE_OFFSET } from "./calibration.js";
 
 const $ = (id) => document.getElementById(id);
 const engine = new MeterEngine();
 const seg = new SegmentRecorder();
 const chart = new LevelChart($("chart"));
-let offset = loadOffset();
+let saved = loadOffset();               // 사용자가 맞춘 보정값 (없으면 null)
+let offset = saved ?? ESTIMATE_OFFSET;  // 표시에 쓰는 값
 let running = false;
 let recent = []; // 표시용: 최근 0.5초 (0.1초 × 5)
 let lastLv = null;
 
 const fmt = (v, d = 1) => (Number.isFinite(v) && v > -140 ? v.toFixed(d) : "–");
-const unit = () => (offset !== 0 ? "dB" : "dBFS");
+const unit = () => (saved === null ? "dB (추정)" : "dB");
 const energyAvgDb = (key) => 10 * Math.log10(recent.reduce((s, p) => s + p[key], 0) / recent.length);
 
 function showOffset() {
-  $("offsetInfo").textContent = offset !== 0
-    ? `보정값 ${offset > 0 ? "+" : ""}${offset.toFixed(1)}dB 적용 중 (표시값 = 마이크 dBFS + 보정값)`
-    : "보정 전: 마이크 기준 상대 크기(dBFS)로 표시합니다. OFF/ON 차이는 보정 없이도 정확합니다.";
+  $("offsetInfo").textContent = saved !== null
+    ? `보정됨: 보정값 ${offset > 0 ? "+" : ""}${offset.toFixed(1)}dB (표시값 = 마이크 dBFS + 보정값)`
+    : `보정 전: 스마트폰 마이크의 평균값(+${ESTIMATE_OFFSET}dB)으로 추정한 dB입니다. 기기마다 ±10dB 정도 다를 수 있어요. 정확한 값이 필요하면 측정 앱 숫자로 맞추세요. OFF/ON 감소량은 보정과 상관없이 정확합니다.`;
   document.querySelectorAll(".unit").forEach((el) => { el.textContent = unit(); });
 }
 
@@ -107,7 +108,7 @@ function renderTable() {
 function copyResult() {
   const pairs = seg.pairs();
   if (!pairs.length) return;
-  const lines = [`소리 측정기 결과 (${new Date().toLocaleString()}) · 보정값 ${offset.toFixed(1)}dB · 단위 ${unit()}`];
+  const lines = [`소리 측정기 결과 (${new Date().toLocaleString()}) · 보정값 ${offset.toFixed(1)}dB (${saved === null ? "추정" : "측정 앱으로 맞춤"}) · 단위 ${unit()}`];
   pairs.forEach((p, i) => lines.push(
     `${i + 1}회: A가중 ${fmt(10 * Math.log10(p.off.msA) + offset)}→${fmt(10 * Math.log10(p.on.msA) + offset)} (감소 ${fmt(p.redA)}dB), ` +
     `${p.off.freq}Hz ${fmt(10 * Math.log10(p.off.msBand) + offset)}→${fmt(10 * Math.log10(p.on.msBand) + offset)} (감소 ${fmt(p.redBand)}dB), ` +
@@ -123,13 +124,14 @@ function calibrate() {
   const ref = parseFloat($("refDb").value);
   if (!running || !recent.length) { $("offsetInfo").textContent = "측정을 시작한 뒤에 맞춰 주세요."; return; }
   if (!Number.isFinite(ref)) { $("offsetInfo").textContent = "측정 앱에 보이는 dB 숫자를 입력하세요."; return; }
-  offset = offsetFor(energyAvgDb("msA"), ref);
-  saveOffset(offset);
+  saved = offsetFor(energyAvgDb("msA") , ref);
+  offset = saved;
+  saveOffset(saved);
   showOffset();
   renderTable();
 }
 
-function resetCal() { offset = 0; saveOffset(0); showOffset(); renderTable(); }
+function resetCal() { saved = null; offset = ESTIMATE_OFFSET; saveOffset(null); showOffset(); renderTable(); }
 
 $("startBtn").addEventListener("click", toggle);
 $("freq").addEventListener("change", () => engine.setFreq(+$("freq").value));
