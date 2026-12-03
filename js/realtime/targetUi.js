@@ -27,7 +27,8 @@ export function initTargetUi(onChange) {
     const mode = document.querySelector('input[name="tMode"]:checked').value;
     const fineDt = Number($("tFineDt").value);
     const fineGain = Number($("tFineGain").value);
-    $("tFineDtLabel").textContent = `${fineDt >= 0 ? "+" : ""}${fineDt.toFixed(2)} ms`;
+    $("tFineDtLabel").textContent = `${fineDt >= 0 ? "+" : ""}${fineDt.toFixed(2)} ms`
+      + ` (위상 300Hz ${Math.round(fineDt * 0.3 * 360)}°, 500Hz ${Math.round(fineDt * 0.5 * 360)}°)`;
     $("tFineGainLabel").textContent = `${fineGain >= 0 ? "+" : ""}${fineGain.toFixed(1)} dB`;
     $("tMeterBox").classList.toggle("hidden", mode !== "meter");
 
@@ -60,6 +61,16 @@ export function initTargetUi(onChange) {
   for (const el of document.querySelectorAll('input[name="tMode"]')) el.addEventListener("change", update);
   $("tFineDt").addEventListener("input", update);
   $("tFineGain").addEventListener("input", update);
+  // 폰 화면에서 슬라이더로 미세하게 움직이기 어려워서 버튼으로 한 칸씩
+  const nudge = (id, d) => {
+    const el = $(id);
+    el.value = Math.min(Number(el.max), Math.max(Number(el.min), Number(el.value) + d)).toFixed(2);
+    update();
+  };
+  $("tDtMinus").addEventListener("click", () => nudge("tFineDt", -0.1));
+  $("tDtPlus").addEventListener("click", () => nudge("tFineDt", 0.1));
+  $("tGainMinus").addEventListener("click", () => nudge("tFineGain", -1));
+  $("tGainPlus").addEventListener("click", () => nudge("tFineGain", 1));
   $("tFineReset").addEventListener("click", () => { $("tFineDt").value = 0; $("tFineGain").value = 0; update(); });
   update();
 

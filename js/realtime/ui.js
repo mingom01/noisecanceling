@@ -121,7 +121,7 @@ function onUpdate(lv, st) {
   if (state.ctrl.enabled && !state.running) {
     const base = state.offBaseline.length ? Math.max(...state.offBaseline) : -Infinity;
     // 측정기 위치에서 상쇄할 때는 폰 마이크 쪽이 커지는 게 정상이므로 기준을 넓힘
-    const margin = target.get().mode === "meter" ? 12 : 6;
+    const margin = target.get().mode === "meter" ? 20 : 6;
     state.loudStreak = lv.on && lv.micDb > base + margin ? state.loudStreak + 1 : 0;
     if (state.loudStreak > 25) return safetyStop("상쇄를 켰더니 오히려 소리가 커짐");
   }

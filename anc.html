@@ -118,12 +118,16 @@
         <p id="tInfo" class="small" style="margin:4px 0 10px"></p>
         <div class="slider-row">
           <span class="muted" style="min-width:92px">시간 미세 조정</span>
-          <input id="tFineDt" type="range" min="-1" max="1" step="0.02" value="0" />
+          <button id="tDtMinus" class="ghost" style="padding:4px 10px">−0.1</button>
+          <input id="tFineDt" type="range" min="-3" max="3" step="0.05" value="0" />
+          <button id="tDtPlus" class="ghost" style="padding:4px 10px">+0.1</button>
           <span id="tFineDtLabel" class="mono">+0.00 ms</span>
         </div>
         <div class="slider-row">
           <span class="muted" style="min-width:92px">크기 미세 조정</span>
-          <input id="tFineGain" type="range" min="-10" max="10" step="0.5" value="0" />
+          <button id="tGainMinus" class="ghost" style="padding:4px 10px">−1</button>
+          <input id="tFineGain" type="range" min="-10" max="12" step="0.5" value="0" />
+          <button id="tGainPlus" class="ghost" style="padding:4px 10px">+1</button>
           <span id="tFineGainLabel" class="mono">+0.0 dB</span>
         </div>
         <button id="tFineReset" class="ghost" style="margin-top:6px">미세 조정 0으로</button>
